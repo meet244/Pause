@@ -35,6 +35,7 @@ final class BreakOverlayController {
     private let state = OverlayState()
     private var windows: [BreakWindow] = []
     private var cancellable: AnyCancellable?
+    private var focusCancellable: AnyCancellable?
     private var keyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
     private var current: (kind: BreakKind, title: String, subtitle: String, started: Date)?
@@ -56,6 +57,17 @@ final class BreakOverlayController {
             .sink { [weak self] kind in
                 if let kind { self?.show(kind) } else { self?.hide() }
             }
+        // While a break is up, take focus back if another app grabs it, so Esc always reaches us.
+        focusCancellable = model.$now
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.keepFocus() }
+    }
+
+    private func keepFocus() {
+        guard current != nil, !windows.isEmpty, !NSApp.isActive else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let mouse = NSEvent.mouseLocation
+        (windows.first { $0.frame.contains(mouse) } ?? windows.first)?.makeKeyAndOrderFront(nil)
     }
 
     private func show(_ kind: BreakKind) {
@@ -178,6 +190,13 @@ struct BreakView: View {
     let title: String
     let subtitle: String
     let started: Date
+    @State private var mouseHolding = false
+
+    /// Hardcore only: after 10 s, offer the emergency exit (hold Esc, or hold this hint).
+    private var showsEmergencyHint: Bool {
+        if case .onBreak(_, _, _, nil) = model.status { return model.now.timeIntervalSince(started) >= 10 }
+        return false
+    }
 
     private var remaining: TimeInterval {
         if case let .onBreak(_, remaining, _, _) = model.status { return remaining }
@@ -222,10 +241,24 @@ struct BreakView: View {
 
             VStack {
                 Spacer()
-                Text(footer)
-                    .font(Theme.rounded(13))
-                    .foregroundStyle(Theme.tertiary)
-                    .padding(.bottom, 44)
+                if showsEmergencyHint {
+                    Text(mouseHolding ? "Keep holding to exit…" : footer)
+                        .font(Theme.rounded(13))
+                        .foregroundStyle(mouseHolding ? Theme.text : Theme.tertiary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(mouseHolding ? Theme.fillStrong : Theme.fill))
+                        .contentShape(Capsule())
+                        .onLongPressGesture(minimumDuration: BreakOverlayController.holdToExit, maximumDistance: 40) {
+                            model.emergencyExit()
+                        } onPressingChanged: { mouseHolding = $0 }
+                        .padding(.bottom, 40)
+                } else {
+                    Text(footer)
+                        .font(Theme.rounded(13))
+                        .foregroundStyle(Theme.tertiary)
+                        .padding(.bottom, 44)
+                }
             }
         }
         .ignoresSafeArea()
@@ -289,7 +322,7 @@ struct BreakView: View {
             return "Press Esc or click I'm back"
         case let .onBreak(_, _, _, skipIn):
             if skipIn != nil { return "Press Esc twice to skip" }
-            return model.now.timeIntervalSince(started) >= 10 ? "Hardcore mode · hold Esc for 3 seconds in an emergency" : ""
+            return model.now.timeIntervalSince(started) >= 10 ? "Emergency? Hold Esc, or press and hold here, for 3 seconds" : ""
         default:
             return ""
         }
