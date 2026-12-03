@@ -22,6 +22,7 @@ if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.ic
   iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/Sounds/*.wav "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 echo "Built $APP"
 

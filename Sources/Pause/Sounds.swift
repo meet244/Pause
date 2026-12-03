@@ -1,15 +1,18 @@
 import AppKit
 
-/// Plays built-in macOS sounds.
+/// Plays Pause's bundled sounds (falls back to a built-in macOS sound by name).
 enum Sounds {
-    static let breakStart = "Blow"
-    static let breakEnd = "Hero"
-    static let nudge = "Pop"
+    // Pause's own sounds (made by scripts/make-sounds.py, bundled in the app).
+    static let breakStart = "break-start"
+    static let breakEnd = "break-end"
+    static let nudge = "reminder"
 
     private static var playing: [NSSound] = []
 
     static func play(_ name: String, volume: Double) {
-        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
+        let bundled = Bundle.main.url(forResource: name, withExtension: "wav")
+            .flatMap { NSSound(contentsOf: $0, byReference: true) }
+        guard let sound = bundled ?? (NSSound(named: NSSound.Name(name))?.copy() as? NSSound) else { return }
         sound.volume = Float(max(0, min(1, volume)))
         playing.append(sound)
         sound.play()
