@@ -75,11 +75,19 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     func togglePopover() {
         if popover.isShown {
+            popover.animates = true
             popover.performClose(nil)
         } else if let button = item.button {
             NSApp.activate(ignoringOtherApps: true)
+            popover.animates = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            // Once open, resize instantly (e.g. Now ↔ Stats): an animated resize flickers.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                MainActor.assumeIsolated {
+                    if self?.popover.isShown == true { self?.popover.animates = false }
+                }
+            }
         }
     }
 

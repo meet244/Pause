@@ -19,7 +19,6 @@ struct PopoverView: View {
                 case .stats: StatsView()
                 }
             }
-            .transition(.opacity)
         }
         .padding(16)
         .frame(width: 360)
@@ -29,7 +28,6 @@ struct PopoverView: View {
         )
         .foregroundStyle(Theme.text)
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.18), value: tab)
     }
 
     private var header: some View {
