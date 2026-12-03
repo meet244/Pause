@@ -263,7 +263,7 @@ struct StatsView: View {
         VStack(spacing: 14) {
             dayPicker
             ScoreGauge(score: score)
-                .frame(height: 140)
+                .padding(.top, 2)
             if score.value != nil {
                 if !score.penalties.isEmpty {
                     VStack(spacing: 10) {
@@ -376,6 +376,20 @@ struct ScoreGauge: View {
     var body: some View {
         ZStack {
             halo
+            rings
+        }
+        .frame(width: Self.haloSize, height: Self.haloSize)
+        // The circle is open at the bottom, so only the top ~3/4 is drawn: lay out just that part.
+        .frame(height: Self.visibleHeight, alignment: .top)
+        .animation(.easeOut(duration: 0.6), value: score.value)
+    }
+
+    private static let ringSize: CGFloat = 150
+    private static let haloSize: CGFloat = 210
+    private static let visibleHeight: CGFloat = 162
+
+    private var rings: some View {
+        ZStack {
             arc(1, width: 11, inset: 0).foregroundStyle(Theme.fill.opacity(1.6))
             arc(1, width: 11, inset: 18).foregroundStyle(Theme.fill.opacity(1.6))
             if score.value != nil {
@@ -392,9 +406,7 @@ struct ScoreGauge: View {
                     .foregroundStyle(Theme.tertiary)
             }
         }
-        .frame(width: 150, height: 150)
-        .offset(y: 10)
-        .animation(.easeOut(duration: 0.6), value: score.value)
+        .frame(width: Self.ringSize, height: Self.ringSize)
     }
 
     private func arc(_ fraction: Double, width: CGFloat, inset: CGFloat) -> some View {
@@ -410,7 +422,7 @@ struct ScoreGauge: View {
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let start = Angle.degrees(90 + (1 - Self.sweep) * 180)
             for ring in 0..<3 {
-                let radius = size.width / 2 + 8 + CGFloat(ring) * 7
+                let radius = Self.ringSize / 2 + 12 + CGFloat(ring) * 6
                 let count = 26 + ring * 4
                 for i in 0...count {
                     let t = Double(i) / Double(count)
@@ -422,7 +434,7 @@ struct ScoreGauge: View {
                 }
             }
         }
-        .frame(width: 190, height: 190)
+        .frame(width: Self.haloSize, height: Self.haloSize)
     }
 }
 
