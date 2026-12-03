@@ -25,6 +25,8 @@ final class OverlayState: ObservableObject {
     @Published var holdProgress: Double = 0
     /// The Esc hint only shows for a few seconds after a key press or click.
     @Published var hintVisible = false
+    /// True while a skipped break plays its finish (ring sweeps closed, number rolls to 0).
+    @Published var completing = false
 }
 
 /// Shows the blurred full-screen break on every display while a break is on.
@@ -32,6 +34,8 @@ final class OverlayState: ObservableObject {
 final class BreakOverlayController {
     static let holdToExit: TimeInterval = 3
     static let fade: TimeInterval = 0.6
+    /// How long the ring takes to sweep closed when you skip.
+    static let completeDuration: TimeInterval = 0.6
 
     private let model: AppModel
     private let state = OverlayState()
@@ -101,7 +105,8 @@ final class BreakOverlayController {
         for screen in NSScreen.screens {
             let window = BreakWindow(screen: screen)
             let view = BreakView(overlay: state, kind: current.kind, title: current.title,
-                                 subtitle: current.subtitle, started: current.started)
+                                 subtitle: current.subtitle, started: current.started,
+                                 skip: { [weak self] in self?.skipAnimated() })
                 .environmentObject(model)
             window.contentView = NSHostingView(rootView: view)
             window.alphaValue = fade ? 0 : 1
@@ -123,6 +128,7 @@ final class BreakOverlayController {
         stopHold()
         hideHintWork?.cancel()
         state.hintVisible = false
+        state.completing = false
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -157,6 +163,19 @@ final class BreakOverlayController {
         }
     }
 
+    /// Skip with a finish: the ring sweeps closed and the number rolls to 0, then the break ends and fades out.
+    func skipAnimated() {
+        guard case let .onBreak(_, _, _, skipIn?) = model.status, skipIn <= 0, !state.completing else { return }
+        state.completing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.completeDuration + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.model.skipBreak()
+                if case .onBreak = self.model.status { self.state.completing = false }
+            }
+        }
+    }
+
     private func revealHint() {
         state.hintVisible = true
         hideHintWork?.cancel()
@@ -183,7 +202,7 @@ final class BreakOverlayController {
         guard event.type == .keyDown, !event.isARepeat else { return }
         if let last = lastEscape, Date().timeIntervalSince(last) < 0.8 {
             lastEscape = nil
-            model.skipBreak()
+            skipAnimated()
         } else {
             lastEscape = Date()
         }
@@ -225,6 +244,7 @@ struct BreakView: View {
     let title: String
     let subtitle: String
     let started: Date
+    let skip: () -> Void
     @State private var mouseHolding = false
 
     private var remaining: TimeInterval {
@@ -276,7 +296,7 @@ struct BreakView: View {
     // MARK: Countdown
 
     private var ring: some View {
-        let progress = isDone ? 1 : max(0, min(1, (total - remaining) / total))
+        let progress = isDone || overlay.completing ? 1 : max(0, min(1, (total - remaining) / total))
         return ZStack {
             Circle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 8)
@@ -286,7 +306,8 @@ struct BreakView: View {
                         style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .shadow(color: Theme.pink.opacity(0.55), radius: 14)
-                .animation(.linear(duration: 1), value: progress)
+                .animation(overlay.completing ? .easeInOut(duration: BreakOverlayController.completeDuration)
+                                              : .linear(duration: 1), value: progress)
             VStack(spacing: 0) {
                 if isDone {
                     Text("Done")
@@ -294,7 +315,7 @@ struct BreakView: View {
                 } else {
                     CountdownTimeline(endsAt: model.now.addingTimeInterval(remaining)) { left in
                         VStack(spacing: 0) {
-                            RollingText(text: Format.breakClock(left),
+                            RollingText(text: Format.breakClock(overlay.completing ? 0 : left),
                                         font: .system(size: left < 60 ? 160 : 116, weight: .light, design: .rounded))
                             Text(left < 60 ? "seconds" : "minutes")
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -318,9 +339,11 @@ struct BreakView: View {
             Button("I'm back") { model.finishBreak() }
                 .buttonStyle(PillButtonStyle(prominent: true, height: 40))
         case let .onBreak(_, _, _, skipIn?):
-            Button(skipIn > 0 ? "Skip in \(Int(skipIn.rounded(.up)))s" : "Skip") { model.skipBreak() }
+            Button(skipIn > 0 ? "Skip in \(Int(skipIn.rounded(.up)))s" : "Skip") { skip() }
                 .buttonStyle(HoverPillButtonStyle(height: 40))
                 .disabled(skipIn > 0)
+                .opacity(overlay.completing ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: overlay.completing)
         default:
             EmptyView()
         }
@@ -329,7 +352,7 @@ struct BreakView: View {
     // MARK: Esc hint (only after a key press or click)
 
     @ViewBuilder private var hint: some View {
-        let visible = overlay.hintVisible || mouseHolding || overlay.holdProgress > 0
+        let visible = !overlay.completing && (overlay.hintVisible || mouseHolding || overlay.holdProgress > 0)
         Group {
             switch model.status {
             case .breakDone:
