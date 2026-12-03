@@ -32,6 +32,16 @@ final class FloatingPanel: NSPanel {
                         width: size.width, height: size.height), display: true)
     }
 
+    /// Top-right corner of the screen with the mouse, just under the menu bar.
+    func placeTopRight(margin: CGFloat = 14) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let size = contentView?.fittingSize ?? frame.size
+        let visible = screen.visibleFrame
+        setFrame(NSRect(x: visible.maxX - size.width - margin, y: visible.maxY - size.height - margin,
+                        width: size.width, height: size.height), display: true)
+    }
+
     func fadeIn() {
         alphaValue = 0
         orderFrontRegardless()

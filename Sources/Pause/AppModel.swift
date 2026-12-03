@@ -98,7 +98,7 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
-        posture.willUseCamera = { [weak self] in self?.smart.ignoreCamera(for: PostureCamera.hardLimit + 6) }
+        posture.willUseCamera = { [weak self] in self?.smart.ignoreCamera(for: 14) }
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "Pause keeps the break timer on time")

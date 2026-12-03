@@ -12,7 +12,13 @@ enum PostureCameraError: Error {
 final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     static let warmUp: TimeInterval = 0.8   // let exposure settle
     static let window: TimeInterval = 1.4   // then read frames for this long
-    static let hardLimit: TimeInterval = 4  // the camera is never on longer than this
+    static let hardLimit: TimeInterval = 4  // a check never keeps the camera on longer than this
+    /// Calibration first gives you a 3-second countdown to sit up straight.
+    static let calibrationLeadIn: TimeInterval = 3
+
+    /// Live hooks for the on-screen preview (called on the main thread).
+    var onStart: ((AVCaptureSession) -> Void)?
+    var onSample: ((PostureSample?) -> Void)?
 
     static var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .video) == .authorized }
     static var isDenied: Bool {
@@ -31,12 +37,13 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     // Touched only on frameQueue.
     private var session: AVCaptureSession?
     private var started = Date()
+    private var warmUp = PostureCamera.warmUp
     private var frames = 0
     private var samples: [PostureMetrics] = []
     private var continuation: CheckedContinuation<PostureMetrics, Error>?
 
-    /// Measures your posture from a ~2 second look through the camera.
-    func measure() async throws -> PostureMetrics {
+    /// Measures your posture from a ~2 second look through the camera (after `warmUp`).
+    func measure(warmUp: TimeInterval = PostureCamera.warmUp) async throws -> PostureMetrics {
         guard Self.isAuthorized else { throw PostureCameraError.notAllowed }
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified)
                 ?? AVCaptureDevice.default(for: .video) else { throw PostureCameraError.noCamera }
@@ -67,9 +74,13 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 self.session = session
                 self.samples = []
                 self.frames = 0
+                self.warmUp = warmUp
                 self.started = Date()
+                let onStart = self.onStart
+                DispatchQueue.main.async { onStart?(session) }
                 self.sessionQueue.async { session.startRunning() }
-                self.frameQueue.asyncAfter(deadline: .now() + Self.hardLimit) { self.finish() }
+                let limit = warmUp + Self.window + (Self.hardLimit - Self.warmUp - Self.window)
+                self.frameQueue.asyncAfter(deadline: .now() + limit) { self.finish() }
             }
         }
     }
@@ -78,13 +89,15 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                        from connection: AVCaptureConnection) {
         guard continuation != nil else { return }
         let elapsed = Date().timeIntervalSince(started)
-        guard elapsed >= Self.warmUp else { return }
         frames += 1
-        if frames % 3 == 1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer),
-           let sample = Self.sample(from: pixels) {
-            samples.append(PostureMetrics(sample: sample))
+        // Every 3rd frame: find the points (shown live), and count them once warmed up.
+        if frames % 3 == 1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            let sample = Self.sample(from: pixels)
+            let onSample = self.onSample
+            DispatchQueue.main.async { onSample?(sample) }
+            if elapsed >= warmUp, let sample { samples.append(PostureMetrics(sample: sample)) }
         }
-        if elapsed >= Self.warmUp + Self.window { finish() }
+        if elapsed >= warmUp + Self.window { finish() }
     }
 
     /// Stops the camera and hands back the result. Runs on frameQueue.
@@ -142,6 +155,14 @@ final class PostureCoach: ObservableObject {
     enum Activity: Equatable { case idle, checking, calibrating }
 
     @Published private(set) var activity: Activity = .idle
+    /// Live camera session while measuring (nil otherwise).
+    @Published private(set) var session: AVCaptureSession?
+    /// Points found in the latest frame.
+    @Published private(set) var liveSample: PostureSample?
+    /// When the calibration countdown reaches zero.
+    @Published private(set) var countdownEnds: Date?
+    /// Shown at the end of a check or calibration, then the window closes.
+    @Published private(set) var result: (text: String, good: Bool)?
     @Published private(set) var lastVerdict: PostureVerdict?
     @Published private(set) var lastCheck: Date?
     /// A short problem to show in Settings (camera off, nobody in view…).
@@ -151,29 +172,62 @@ final class PostureCoach: ObservableObject {
     var willUseCamera: (() -> Void)?
 
     private let camera = PostureCamera()
+    private let preview = PosturePreviewController()
+
+    init() {
+        camera.onStart = { [weak self] session in
+            MainActor.assumeIsolated { self?.session = session }
+        }
+        camera.onSample = { [weak self] sample in
+            MainActor.assumeIsolated { self?.liveSample = sample }
+        }
+    }
 
     func calibrate() async -> PostureMetrics? {
         guard activity == .idle else { return nil }
         activity = .calibrating
         defer { activity = .idle }
-        return await measure()
+        countdownEnds = Date().addingTimeInterval(PostureCamera.calibrationLeadIn)
+        let metrics = await measure(warmUp: PostureCamera.calibrationLeadIn)
+        countdownEnds = nil
+        finish(metrics == nil ? (problemShort, false) : ("Saved as your good posture", true))
+        return metrics
     }
 
     func check(baseline: PostureMetrics, sensitivity: PostureSensitivity) async -> PostureVerdict? {
         guard activity == .idle else { return nil }
         activity = .checking
         defer { activity = .idle }
-        guard let metrics = await measure() else { return nil }
+        guard let metrics = await measure(warmUp: PostureCamera.warmUp) else {
+            finish((problemShort, false))
+            return nil
+        }
         let verdict = PostureEvaluator.evaluate(metrics, baseline: baseline, sensitivity: sensitivity)
         lastVerdict = verdict
         lastCheck = Date()
+        finish(verdict.isGood ? ("Good posture", true) : (verdict.issues.first!.advice, false))
         return verdict
     }
 
-    private func measure() async -> PostureMetrics? {
+    /// Shows the result for a moment, then closes the camera window.
+    private func finish(_ outcome: (String, Bool)) {
+        session = nil
+        liveSample = nil
+        result = (outcome.0, outcome.1)
+        preview.hide(after: 1.6)
+    }
+
+    private var problemShort: String {
+        problem == nil ? "Couldn't measure" : "Couldn't see you"
+    }
+
+    private func measure(warmUp: TimeInterval) async -> PostureMetrics? {
         willUseCamera?()
+        result = nil
+        liveSample = nil
+        preview.show(coach: self)
         do {
-            let metrics = try await camera.measure()
+            let metrics = try await camera.measure(warmUp: warmUp)
             problem = nil
             return metrics
         } catch PostureCameraError.notAllowed {
