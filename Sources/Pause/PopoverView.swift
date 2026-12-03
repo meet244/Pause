@@ -217,13 +217,14 @@ private struct HeroBlock: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(tint)
-                .padding(.bottom, 4)
-            Text(caption)
-                .font(Theme.rounded(15, .medium))
-                .foregroundStyle(Theme.secondary)
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(caption)
+                    .font(Theme.rounded(15, .medium))
+                    .foregroundStyle(Theme.secondary)
+            }
             if let clock {
                 RollingText(text: clock, font: .system(size: 54, weight: .semibold, design: .rounded),
                             color: clockTint)

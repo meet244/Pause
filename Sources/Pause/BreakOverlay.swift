@@ -137,7 +137,8 @@ final class BreakOverlayController {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 if event.type == .keyDown || event.type == .leftMouseDown { self?.revealHint() }
-                if event.keyCode == 53, event.type != .leftMouseDown { self?.handleEscape(event) } // Esc
+                // keyCode is only valid on key events; reading it from a click throws and drops the click.
+                if event.type != .leftMouseDown, event.keyCode == 53 { self?.handleEscape(event) } // Esc
             }
             // Swallow keys during a break (no beeps); let clicks through to the buttons.
             return event.type == .leftMouseDown ? event : nil
