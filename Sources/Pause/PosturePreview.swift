@@ -37,7 +37,7 @@ final class PosturePreviewController {
 
 struct PosturePreviewView: View {
     @ObservedObject var coach: PostureCoach
-    static let size = CGSize(width: 256, height: 192)
+    static let size = CGSize(width: 304, height: 171)
 
     var body: some View {
         VStack(spacing: 10) {
@@ -170,15 +170,20 @@ struct PoseOverlay: View {
                 var shoulderLine = Path()
                 shoulderLine.move(to: ls)
                 shoulderLine.addLine(to: rs)
-                context.stroke(shoulderLine, with: .color(shoulderColor), lineWidth: 3)
+                context.stroke(shoulderLine, with: .color(.black.opacity(0.35)), lineWidth: 8)
+                context.stroke(shoulderLine, with: .color(shoulderColor), lineWidth: 5)
                 for p in [ls, rs] {
-                    context.fill(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)),
-                                 with: .color(shoulderColor))
+                    let dot = CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16)
+                    context.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(.black.opacity(0.35)))
+                    context.fill(Path(ellipseIn: dot), with: .color(shoulderColor))
+                    context.fill(Path(ellipseIn: dot.insetBy(dx: 5, dy: 5)), with: .color(.white))
                 }
             }
-            context.stroke(lines, with: .color(.white.opacity(0.7)), lineWidth: 2)
+            context.stroke(lines, with: .color(.white.opacity(0.75)), lineWidth: 2.5)
             for p in [leftEye, rightEye] {
-                context.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), with: .color(.white))
+                let dot = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+                context.fill(Path(ellipseIn: dot.insetBy(dx: -1.5, dy: -1.5)), with: .color(.black.opacity(0.35)))
+                context.fill(Path(ellipseIn: dot), with: .color(.white))
             }
         }
         .allowsHitTesting(false)

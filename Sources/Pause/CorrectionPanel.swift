@@ -71,7 +71,7 @@ struct CorrectionView: View {
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .aspectRatio(4 / 3, contentMode: .fit)
+            .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(accent.opacity(0.9), lineWidth: 3))
             .layoutPriority(1)

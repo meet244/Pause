@@ -94,3 +94,9 @@ sees: idle time, camera, mic, screen sharing and video.
 - `Sources/Pause` holds the app: menu bar item, panel, pop-up, break screen,
   nudges, Settings, welcome window and the system detectors.
 - `docs/design.md` is the design; `docs/superpowers/plans/` is the build plan.
+
+### Posture camera diagnostic
+
+`open /Applications/Pause.app --args -poseProbe YES` turns the camera on for ~10 s, counts how often eyes and
+shoulders are found at a few picture sizes, writes the counts to `/tmp/pause-pose-probe.txt` and quits.
+No images are kept.

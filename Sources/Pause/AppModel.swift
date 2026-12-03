@@ -264,6 +264,10 @@ final class AppModel: ObservableObject {
     /// One camera check now. Silent when posture is good; opens the live correction panel when it isn't.
     func checkPosture() async {
         guard let baseline = settings.postureBaseline else { return }
+        guard await PostureCamera.requestAccess() else {
+            posture.problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
+            return
+        }
         // Don't take the camera from a call that's using it.
         guard !MeetingDetector.cameraInUse() else { return }
         let minDistance = settings.checkScreenDistance ? Double(settings.minScreenDistanceCm) : nil

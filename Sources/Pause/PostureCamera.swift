@@ -116,7 +116,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private func makeSession(_ device: AVCaptureDevice) -> AVCaptureSession? {
         let session = AVCaptureSession()
-        session.sessionPreset = .vga640x480
+        // 1280x720 shows the shoulders; the small 640x480 picture found nothing on this Mac.
+        session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
         guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return nil }
         session.addInput(input)
         let output = AVCaptureVideoDataOutput()
