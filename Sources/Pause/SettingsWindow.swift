@@ -373,7 +373,7 @@ private struct PostureCoachSection: View {
             .disabled(!model.settings.postureCoachEnabled)
             Picker("Too close under", selection: distanceBinding) {
                 Text("Off").tag(0)
-                ForEach([40, 45, 50, 55, 60, 65, 70], id: \.self) { Text("\($0) cm").tag($0) }
+                ForEach(Array(stride(from: 30, through: 80, by: 5)), id: \.self) { Text("\($0) cm").tag($0) }
             }
             .disabled(!model.settings.postureCoachEnabled)
             HStack(spacing: 10) {

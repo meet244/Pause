@@ -263,6 +263,10 @@ final class AppModel: ObservableObject {
         }
         if let metrics = await posture.calibrate() {
             settings.postureBaseline = metrics
+            // Calibrating also sets how close is too close, from where you're sitting now.
+            if let minimum = PostureEvaluator.suggestedMinimumDistance(calibratedAt: metrics.distanceCm) {
+                settings.minScreenDistanceCm = minimum
+            }
             postureClock.reset()
         }
     }

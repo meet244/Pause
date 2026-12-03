@@ -351,4 +351,18 @@ final class PostureTests: XCTestCase {
         for _ in 0..<120 { _ = clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true) }
         XCTAssertEqual(clock.secondsUntilNext(intervalMinutes: 5), 480)
     }
+
+    // MARK: Distance from calibration
+
+    func testCalibrationSuggestsMinimumDistance() {
+        XCTAssertEqual(PostureEvaluator.suggestedMinimumDistance(calibratedAt: 62), 55)
+        XCTAssertEqual(PostureEvaluator.suggestedMinimumDistance(calibratedAt: 45), 40)
+        XCTAssertEqual(PostureEvaluator.suggestedMinimumDistance(calibratedAt: 80), 70)
+    }
+
+    func testSuggestedMinimumStaysInRange() {
+        XCTAssertEqual(PostureEvaluator.suggestedMinimumDistance(calibratedAt: 27), 30)
+        XCTAssertEqual(PostureEvaluator.suggestedMinimumDistance(calibratedAt: 120), 80)
+        XCTAssertNil(PostureEvaluator.suggestedMinimumDistance(calibratedAt: nil))
+    }
 }

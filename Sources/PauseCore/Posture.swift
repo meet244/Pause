@@ -172,6 +172,13 @@ public enum PostureEvaluator {
     /// Sitting straight means level shoulders: more than this off horizontal counts as uneven.
     static let levelShoulderDegrees = 6.0
 
+    /// Minimum distance suggested by a calibration: 90% of where you sat, rounded down to 5 cm, 30–80 cm.
+    public static func suggestedMinimumDistance(calibratedAt distance: Double?) -> Int? {
+        guard let distance, distance > 0 else { return nil }
+        let rounded = Int(distance * 0.9 / 5) * 5
+        return min(80, max(30, rounded))
+    }
+
     /// Any distance under the minimum counts as at least this bad, so it always opens the big panel.
     static let tooCloseFloor = 1.75
 
