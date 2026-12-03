@@ -30,7 +30,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         model.$status.combineLatest(model.$settings)
             .receive(on: RunLoop.main)
-            .sink { [weak self] status, settings in self?.render(status, showTime: settings.menuBarShowsTime) }
+            .sink { [weak self] status, settings in
+                self?.render(status, showTime: settings.menuBarShowsTime)
+                if case .onBreak = status, self?.popover.isShown == true { self?.popover.performClose(nil) }
+            }
             .store(in: &cancellables)
     }
 

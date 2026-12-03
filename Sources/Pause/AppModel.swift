@@ -6,11 +6,21 @@ import PauseCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var model: AppModel!
     private var statusItem: StatusItemController!
+    private var warning: WarningPanelController!
+    private var overlay: BreakOverlayController!
+    private let pill = NudgePillController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
         statusItem = StatusItemController(model: model)
+        warning = WarningPanelController(model: model)
+        overlay = BreakOverlayController(model: model)
+        model.onNudge = { [pill] kind in pill.show(kind) }
+        model.onWelcomeBack = { [pill] in pill.show(symbol: "sun.max.fill", text: Messages.welcomeBack, color: Theme.gold) }
         model.start()
+        if let name = UserDefaults.standard.string(forKey: "previewNudge"), let kind = NudgeKind(rawValue: name) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.model.previewNudge(kind) }
+        }
         if UserDefaults.standard.bool(forKey: "showPopover") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.statusItem.togglePopover() }
         }
