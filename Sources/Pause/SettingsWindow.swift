@@ -364,6 +364,12 @@ private struct PostureCoachSection: View {
             }
             .pickerStyle(.segmented)
             .disabled(!model.settings.postureCoachEnabled)
+            Toggle("Warn me when I'm too close to the screen", isOn: $model.settings.checkScreenDistance)
+                .disabled(!model.settings.postureCoachEnabled)
+            Picker("Minimum distance", selection: $model.settings.minScreenDistanceCm) {
+                ForEach([40, 45, 50, 55, 60, 65, 70], id: \.self) { Text("\($0) cm").tag($0) }
+            }
+            .disabled(!model.settings.postureCoachEnabled || !model.settings.checkScreenDistance)
             LabeledContent("Your good posture") {
                 HStack(spacing: 10) {
                     Text(calibrationText).foregroundStyle(.secondary)
@@ -390,7 +396,7 @@ private struct PostureCoachSection: View {
         } header: {
             Text("Posture coach")
         } footer: {
-            Text("Every few minutes the camera turns on for about 2 seconds. Apple's on-device pose detector finds your eyes and shoulders, and Pause keeps only a few numbers about where they are, never a picture. Sit up straight, then click Calibrate. While this is on, it replaces the timed posture reminder.")
+            Text("Every few minutes the camera turns on for about 2 seconds. Apple's on-device pose detector finds your eyes and shoulders, and Pause keeps only a few numbers about where they are, never a picture. Sit up straight, then click Calibrate. While this is on, it replaces the timed posture reminder. If you're too close or slouching badly, a big panel opens and watches live until you've fixed it. Distance is an estimate from the space between your eyes (about 6.3 cm for most people).")
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -404,6 +410,8 @@ private struct PostureCoachSection: View {
     private var lastCheckText: String {
         guard let verdict = coach.lastVerdict, let date = coach.lastCheck else { return "None yet" }
         let ago = Format.friendly(Date().timeIntervalSince(date))
-        return verdict.isGood ? "Good (\(verdict.score)), \(ago) ago" : "\(verdict.issues.first!.advice) (\(verdict.score)), \(ago) ago"
+        let distance = coach.lastDistance.map { ", \(Int($0.rounded())) cm" } ?? ""
+        let what = verdict.isGood ? "Good (\(verdict.score))" : "\(verdict.issues.first!.advice) (\(verdict.score))"
+        return "\(what)\(distance), \(ago) ago"
     }
 }

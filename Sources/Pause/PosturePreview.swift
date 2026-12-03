@@ -83,6 +83,7 @@ struct PosturePreviewView: View {
         switch coach.activity {
         case .calibrating: return coach.countdownEnds.map { $0 > Date() } == true ? "Sit up straight" : "Hold still…"
         case .checking: return "Checking posture…"
+        case .correcting: return "Fix your posture"
         case .idle: return "Posture"
         }
     }
@@ -100,7 +101,7 @@ struct PosturePreviewView: View {
 }
 
 /// Live camera picture, mirrored like a mirror.
-private struct CameraPreview: NSViewRepresentable {
+struct CameraPreview: NSViewRepresentable {
     let session: AVCaptureSession?
 
     func makeNSView(context: Context) -> PreviewNSView { PreviewNSView() }
@@ -131,7 +132,7 @@ private struct CameraPreview: NSViewRepresentable {
 }
 
 /// Dots on the eyes and shoulders, joined by thin lines, drawn over the mirrored picture.
-private struct PoseOverlay: View {
+struct PoseOverlay: View {
     let sample: PostureSample?
 
     var body: some View {

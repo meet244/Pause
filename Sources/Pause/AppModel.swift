@@ -161,6 +161,7 @@ final class AppModel: ObservableObject {
             switch event {
             case .breakStarted:
                 playSound(Sounds.breakStart)
+                posture.stopCorrection()
             case .breakCountdownFinished:
                 playSound(Sounds.breakEnd)
             case let .breakEnded(_, reason, stretch):
@@ -265,13 +266,17 @@ final class AppModel: ObservableObject {
         guard let baseline = settings.postureBaseline else { return }
         // Don't take the camera from a call that's using it.
         guard !MeetingDetector.cameraInUse() else { return }
-        guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity)
+        let minDistance = settings.checkScreenDistance ? Double(settings.minScreenDistanceCm) : nil
+        guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity,
+                                                minDistance: minDistance)
         else { return }
         stats.modify(on: Date()) {
             $0.postureChecks += 1
             if verdict.isGood { $0.postureGood += 1 }
         }
-        if let issue = verdict.issues.first {
+        if verdict.isSevere {
+            playSound(Sounds.nudge)   // the big correction panel is already up
+        } else if let issue = verdict.issues.first {
             playSound(Sounds.nudge)
             onPostureAdvice?(issue.advice)
         } else if announceGood {
