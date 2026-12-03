@@ -345,83 +345,77 @@ private struct AboutPane: View {
     }
 }
 
-/// Camera posture checks: on/off, how often, how strict, calibrate, check now.
+/// Camera posture checks, kept to four rows.
 private struct PostureCoachSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var coach: PostureCoach
 
     var body: some View {
         Section {
-            Toggle("Check my posture with the camera", isOn: Binding(
-                get: { model.settings.postureCoachEnabled },
-                set: { on in Task { await model.setPostureCoach(on) } }))
-            Picker("Check every", selection: $model.settings.postureCheckMinutes) {
-                ForEach([2, 5, 10, 15, 30], id: \.self) { Text("\($0) minutes").tag($0) }
+            LabeledContent("Posture checks") {
+                HStack(spacing: 12) {
+                    Picker("", selection: $model.settings.postureCheckMinutes) {
+                        ForEach([2, 5, 10, 15, 30], id: \.self) { Text("every \($0) min").tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!model.settings.postureCoachEnabled)
+                    Toggle("", isOn: Binding(
+                        get: { model.settings.postureCoachEnabled },
+                        set: { on in Task { await model.setPostureCoach(on) } }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
             }
-            .disabled(!model.settings.postureCoachEnabled)
             Picker("Sensitivity", selection: $model.settings.postureSensitivity) {
                 ForEach(PostureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .disabled(!model.settings.postureCoachEnabled)
-            Toggle("Warn me when I'm too close to the screen", isOn: $model.settings.checkScreenDistance)
-                .disabled(!model.settings.postureCoachEnabled)
-            Picker("Minimum distance", selection: $model.settings.minScreenDistanceCm) {
+            Picker("Too close under", selection: distanceBinding) {
+                Text("Off").tag(0)
                 ForEach([40, 45, 50, 55, 60, 65, 70], id: \.self) { Text("\($0) cm").tag($0) }
             }
-            .disabled(!model.settings.postureCoachEnabled || !model.settings.checkScreenDistance)
-            LabeledContent("Your good posture") {
-                HStack(spacing: 10) {
-                    Text(calibrationText).foregroundStyle(.secondary)
-                    Button(coach.activity == .calibrating ? "Hold still…" : "Calibrate") {
-                        Task { await model.calibratePosture() }
-                    }
+            .disabled(!model.settings.postureCoachEnabled)
+            HStack(spacing: 10) {
+                Text(status)
+                    .foregroundStyle(coach.problem == nil ? Color.secondary : Color.orange)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(coach.problem ?? "")
+                Spacer(minLength: 8)
+                Button("Calibrate") { Task { await model.calibratePosture() } }
                     .disabled(coach.activity != .idle)
-                }
-            }
-            LabeledContent("Last check") {
-                HStack(spacing: 10) {
-                    Text(lastCheckText).foregroundStyle(.secondary)
-                    Button(coach.activity == .checking ? "Checking…" : "Check now") {
-                        Task { await model.checkPosture() }
-                    }
+                Button("Check now") { Task { await model.checkPosture() } }
                     .disabled(coach.activity != .idle || model.settings.postureBaseline == nil)
-                }
-            }
-            if model.postureCoachActive {
-                LabeledContent("Next check") {
-                    Text(nextCheckText).foregroundStyle(.secondary)
-                }
-            }
-            if let problem = coach.problem {
-                Text(problem)
-                    .font(.callout)
-                    .foregroundStyle(.orange)
             }
         } header: {
             Text("Posture coach")
         }
     }
 
-    private var nextCheckText: String {
-        let left = "in \(Format.friendly(TimeInterval(model.postureSecondsUntilNext))) of screen time"
-        let interval = model.postureIntervalNow
-        if interval > model.settings.postureCheckMinutes {
-            return "\(left) (every \(interval) min while you're not in view)"
+    /// 0 = distance check off.
+    private var distanceBinding: Binding<Int> {
+        Binding(
+            get: { model.settings.checkScreenDistance ? model.settings.minScreenDistanceCm : 0 },
+            set: { value in
+                model.settings.checkScreenDistance = value > 0
+                if value > 0 { model.settings.minScreenDistanceCm = value }
+            })
+    }
+
+    private var status: String {
+        switch coach.activity {
+        case .calibrating: return "Sit up straight…"
+        case .checking: return "Checking…"
+        case .correcting: return "Fixing posture…"
+        case .idle: break
         }
-        return left
-    }
-
-    private var calibrationText: String {
-        if coach.activity == .calibrating { return "Sit up straight" }
-        return model.settings.postureBaseline == nil ? "Not set yet" : "Saved"
-    }
-
-    private var lastCheckText: String {
-        guard let verdict = coach.lastVerdict, let date = coach.lastCheck else { return "None yet" }
-        let ago = Format.friendly(Date().timeIntervalSince(date))
-        let distance = coach.lastDistance.map { ", \(Int($0.rounded())) cm" } ?? ""
-        let what = verdict.isGood ? "Good (\(verdict.score))" : "\(verdict.issues.first!.advice) (\(verdict.score))"
-        return "\(what)\(distance), \(ago) ago"
+        if coach.problem != nil, coach.lastVerdict == nil { return "Camera problem" }
+        guard model.settings.postureBaseline != nil else { return "Not calibrated" }
+        guard let verdict = coach.lastVerdict, let date = coach.lastCheck else { return "No checks yet" }
+        let what = verdict.isGood ? "Good" : verdict.issues.first!.advice
+        let distance = coach.lastDistance.map { " · \(Int($0.rounded())) cm" } ?? ""
+        return "\(what)\(distance) · \(Format.compact(Date().timeIntervalSince(date))) ago"
     }
 }
