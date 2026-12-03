@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model = AppModel()
         statusItem = StatusItemController(model: model)
         model.start()
+        if UserDefaults.standard.bool(forKey: "showPopover") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.statusItem.togglePopover() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

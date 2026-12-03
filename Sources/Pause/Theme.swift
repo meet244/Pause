@@ -92,8 +92,10 @@ struct PillButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(Theme.rounded(13.5, .semibold))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(.white.opacity(isEnabled ? 1 : 0.35))
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 13)
                 .frame(height: height)
                 .background(
                     Capsule().fill(prominent ? Theme.fillStrong.opacity(hovering ? 1.4 : 1)
