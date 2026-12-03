@@ -254,3 +254,20 @@ macOS built-in sounds: break start `Glass`, break end `Hero`, nudges
 Exact colours and spacing within the dark-glass look, animation curves,
 message wording, the list of screen-share helper process names, file layout,
 and test structure.
+
+## Addendum: camera posture coach (added 2026-12-03, at the user's request)
+
+Inspired by SuperShrimp, but periodic instead of always-on, and without AI models beyond Apple's
+built-in pose detector.
+
+- Off by default. Turning it on asks for camera access once (`NSCameraUsageDescription`).
+- **Calibrate:** sit up straight; ~2 s of frames become your baseline (`PauseSettings.postureBaseline`).
+- **Checks:** every N minutes of active screen time (2/5/10/15/30, default 5), only while breaks are
+  running normally (not near a break, paused, away, in a meeting) and never if another app is using the
+  camera. The camera is on for ~2 s (hard limit 4 s); frames are read by Vision
+  (`VNDetectHumanBodyPoseRequest`, face landmarks as fallback for the eyes) and never stored.
+- **Measures:** eye height, eye spacing (leaning in), head tilt, eyes-above-shoulders in shoulder widths,
+  shoulder tilt. Compared to the baseline with Gentle/Normal/Strict thresholds → score and issues.
+- **Result:** bad posture shows the animated posture card with advice (Sit up straight / Lean back from
+  the screen / Level your head / Even out your shoulders). Stats shows today's good-posture percentage.
+- While on, it replaces the timed posture nudge. Smart pause ignores Pause's own camera use.

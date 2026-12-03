@@ -304,8 +304,11 @@ struct StatsView: View {
             HStack(spacing: 6) {
                 StatCell(title: "Screen time", value: Format.compact(day.screenTime))
                 StatCell(title: "Breaks", value: "\(day.breaksTaken + day.naturalBreaks)")
-                StatCell(title: "Longest stretch",
+                StatCell(title: day.postureChecks > 0 ? "Longest" : "Longest stretch",
                          value: Format.compact(max(day.longestStretch, key == model.todayKey ? model.currentStretch : 0)))
+                if day.postureChecks > 0 {
+                    StatCell(title: "Posture", value: "\(day.postureGood * 100 / day.postureChecks)%")
+                }
             }
         }
     }

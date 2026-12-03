@@ -147,13 +147,20 @@ final class SmartPauseMonitor {
     /// Checked on every poll, even with the video smart pause off: watching isn't being away.
     private(set) var videoPlaying = false
     private var lastPoll = Date.distantPast
+    /// Pause's own posture check uses the camera briefly; that isn't a meeting.
+    private var ignoreCameraUntil = Date.distantPast
 
     func poll(settings: PauseSettings, now: Date = Date()) -> SmartPauseReason? {
         guard now.timeIntervalSince(lastPoll) >= Self.pollInterval else { return reason }
         lastPoll = now
         videoPlaying = Self.frontAppIsPlayingVideo()
-        reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying)
+        reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying,
+                                    ignoreCamera: now < ignoreCameraUntil)
         return reason
+    }
+
+    func ignoreCamera(for seconds: TimeInterval) {
+        ignoreCameraUntil = Date().addingTimeInterval(seconds)
     }
 
     /// Forces a fresh check on the next poll (e.g. after settings change).
@@ -165,9 +172,10 @@ final class SmartPauseMonitor {
                                       ownPID: getpid())
     }
 
-    static func currentReason(settings: PauseSettings, videoPlaying: Bool? = nil) -> SmartPauseReason? {
+    static func currentReason(settings: PauseSettings, videoPlaying: Bool? = nil,
+                              ignoreCamera: Bool = false) -> SmartPauseReason? {
         if settings.pauseForMeetings {
-            if MeetingDetector.cameraInUse() { return .meeting }
+            if !ignoreCamera, MeetingDetector.cameraInUse() { return .meeting }
             if settings.meetingTrigger == .cameraOrMic, MeetingDetector.micInUse() { return .meeting }
         }
         if settings.pauseForScreenSharing,

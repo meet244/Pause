@@ -44,6 +44,11 @@ final class NudgePillController {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
+    /// Posture card with advice from a camera check ("Lean back from the screen"…).
+    func showPosture(_ text: String) {
+        present(PostureNudgeView(text: text), for: NudgeCard<EmptyView>.duration)
+    }
+
     func show(_ kind: NudgeKind) {
         switch kind {
         case .blink: present(BlinkEyesView(), for: NudgeCard<EmptyView>.duration)
@@ -174,11 +179,12 @@ struct BlinkEyesView: View {
 
 /// A little figure: a dotted spine and a head that go from slouched to upright.
 struct PostureNudgeView: View {
+    var text = "Sit up straight"
     /// 0 = slouched forward, 1 = sitting tall.
     @State private var upright: CGFloat = 0
 
     var body: some View {
-        NudgeCard(text: "Sit up straight", glow: Theme.mint) {
+        NudgeCard(text: text, glow: Theme.mint) {
             figure
         }
         .task { await play() }

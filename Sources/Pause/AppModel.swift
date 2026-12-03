@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = BreakOverlayController(model: model)
         model.onNudge = { [pill] kind in pill.show(kind) }
         model.onWelcomeBack = { [pill] in pill.show(symbol: "sun.max.fill", text: Messages.welcomeBack, color: Theme.gold) }
+        model.onPostureAdvice = { [pill] text in pill.showPosture(text) }
         settingsWindow = SettingsWindowController(model: model)
         model.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         welcome = WelcomeWindowController(model: model)
@@ -61,6 +62,12 @@ final class AppModel: ObservableObject {
     var onEvents: (([SchedulerEvent]) -> Void)?
     var onNudge: ((NudgeKind) -> Void)?
     var onWelcomeBack: (() -> Void)?
+    /// Shows the posture card with this advice (from a camera check).
+    var onPostureAdvice: ((String) -> Void)?
+
+    /// Camera posture checks.
+    let posture = PostureCoach()
+    private var postureClock = PostureCheckClock()
     var onOpenSettings: (() -> Void)?
 
     private var scheduler: BreakScheduler
@@ -91,6 +98,7 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
+        posture.willUseCamera = { [weak self] in self?.smart.ignoreCamera(for: PostureCamera.hardLimit + 6) }
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "Pause keeps the break timer on time")
@@ -132,8 +140,17 @@ final class AppModel: ObservableObject {
         if active != 0 {
             stats.modify(on: now) { $0.screenTime = max(0, $0.screenTime + active) }
         }
-        if let kind = nudges.tick(activeSeconds: active, settings: settings, allowed: scheduler.nudgesAllowed) {
+        // With camera checks on, they replace the timed "sit up straight" nudge.
+        var nudgeSettings = settings
+        if postureCoachActive { nudgeSettings.nudges[.posture]?.enabled = false }
+        if let kind = nudges.tick(activeSeconds: active, settings: nudgeSettings, allowed: scheduler.nudgesAllowed) {
             showNudge(kind)
+        }
+        let checkAllowed = postureCoachActive && scheduler.nudgesAllowed && reason == nil
+            && posture.activity == .idle && input.idleSeconds < 30
+        if postureClock.tick(activeSeconds: active, intervalMinutes: settings.postureCheckMinutes,
+                             allowed: checkAllowed) {
+            Task { await checkPosture(announceGood: false) }
         }
         process(events, now: now)
         if now.timeIntervalSince(lastSave) >= 60 { saveStats() }
@@ -211,6 +228,56 @@ final class AppModel: ObservableObject {
     func resume() { process(scheduler.resume(now: Date())) }
 
     func previewNudge(_ kind: NudgeKind) { showNudge(kind) }
+
+    // MARK: - Posture coach
+
+    var postureCoachActive: Bool { settings.postureCoachEnabled && settings.postureBaseline != nil }
+
+    /// Turning the coach on asks for camera access first.
+    func setPostureCoach(_ on: Bool) async {
+        guard on else {
+            settings.postureCoachEnabled = false
+            return
+        }
+        if await PostureCamera.requestAccess() {
+            settings.postureCoachEnabled = true
+            postureClock.reset()
+        } else {
+            posture.problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
+            settings.postureCoachEnabled = false
+        }
+    }
+
+    /// Saves how you sit right now as your good posture.
+    func calibratePosture() async {
+        guard await PostureCamera.requestAccess() else {
+            posture.problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
+            return
+        }
+        if let metrics = await posture.calibrate() {
+            settings.postureBaseline = metrics
+            postureClock.reset()
+        }
+    }
+
+    /// One camera check now. Shows the posture card if something is off.
+    func checkPosture(announceGood: Bool) async {
+        guard let baseline = settings.postureBaseline else { return }
+        // Don't take the camera from a call that's using it.
+        guard !MeetingDetector.cameraInUse() else { return }
+        guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity)
+        else { return }
+        stats.modify(on: Date()) {
+            $0.postureChecks += 1
+            if verdict.isGood { $0.postureGood += 1 }
+        }
+        if let issue = verdict.issues.first {
+            playSound(Sounds.nudge)
+            onPostureAdvice?(issue.advice)
+        } else if announceGood {
+            onPostureAdvice?("Great posture")
+        }
+    }
 
     func openSettings() { onOpenSettings?() }
 

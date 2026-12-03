@@ -219,6 +219,7 @@ private struct WellnessPane: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            PostureCoachSection(coach: model.posture)
         }
     }
 
@@ -341,5 +342,68 @@ private struct AboutPane: View {
         } message: {
             Text("Today's screen time, breaks and score will start from zero. This can't be undone.")
         }
+    }
+}
+
+/// Camera posture checks: on/off, how often, how strict, calibrate, check now.
+private struct PostureCoachSection: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var coach: PostureCoach
+
+    var body: some View {
+        Section {
+            Toggle("Check my posture with the camera", isOn: Binding(
+                get: { model.settings.postureCoachEnabled },
+                set: { on in Task { await model.setPostureCoach(on) } }))
+            Picker("Check every", selection: $model.settings.postureCheckMinutes) {
+                ForEach([2, 5, 10, 15, 30], id: \.self) { Text("\($0) minutes").tag($0) }
+            }
+            .disabled(!model.settings.postureCoachEnabled)
+            Picker("Sensitivity", selection: $model.settings.postureSensitivity) {
+                ForEach(PostureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.settings.postureCoachEnabled)
+            LabeledContent("Your good posture") {
+                HStack(spacing: 10) {
+                    Text(calibrationText).foregroundStyle(.secondary)
+                    Button(coach.activity == .calibrating ? "Hold still…" : "Calibrate") {
+                        Task { await model.calibratePosture() }
+                    }
+                    .disabled(coach.activity != .idle)
+                }
+            }
+            LabeledContent("Last check") {
+                HStack(spacing: 10) {
+                    Text(lastCheckText).foregroundStyle(.secondary)
+                    Button(coach.activity == .checking ? "Checking…" : "Check now") {
+                        Task { await model.checkPosture(announceGood: true) }
+                    }
+                    .disabled(coach.activity != .idle || model.settings.postureBaseline == nil)
+                }
+            }
+            if let problem = coach.problem {
+                Text(problem)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Posture coach")
+        } footer: {
+            Text("Every few minutes the camera turns on for about 2 seconds. Apple's on-device pose detector finds your eyes and shoulders, and Pause keeps only a few numbers about where they are, never a picture. Sit up straight, then click Calibrate. While this is on, it replaces the timed posture reminder.")
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var calibrationText: String {
+        if coach.activity == .calibrating { return "Sit up straight" }
+        return model.settings.postureBaseline == nil ? "Not set yet" : "Saved"
+    }
+
+    private var lastCheckText: String {
+        guard let verdict = coach.lastVerdict, let date = coach.lastCheck else { return "None yet" }
+        let ago = Format.friendly(Date().timeIntervalSince(date))
+        return verdict.isGood ? "Good (\(verdict.score)), \(ago) ago" : "\(verdict.issues.first!.advice) (\(verdict.score)), \(ago) ago"
     }
 }
