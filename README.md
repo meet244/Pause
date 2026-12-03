@@ -100,3 +100,11 @@ sees: idle time, camera, mic, screen sharing and video.
 `open /Applications/Pause.app --args -poseProbe YES` turns the camera on for ~10 s, counts how often eyes and
 shoulders are found at a few picture sizes, writes the counts to `/tmp/pause-pose-probe.txt` and quits.
 No images are kept.
+
+### Code signing
+
+`scripts/build-app.sh` signs with a self-signed certificate called **Pause Local Signing** in your login
+keychain when it exists. Keeping the same signing identity means macOS remembers Pause's camera permission
+across rebuilds. Without it the build is signed ad-hoc and macOS asks for camera access again after each
+update. To remove the certificate: open Keychain Access → login → My Certificates → delete
+"Pause Local Signing".

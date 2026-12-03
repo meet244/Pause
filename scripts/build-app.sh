@@ -23,7 +23,15 @@ if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.ic
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/Sounds/*.wav "$APP/Contents/Resources/"
-codesign --force --sign - "$APP"
+# Sign with the local "Pause Local Signing" certificate when it exists, so every build keeps the same
+# identity and macOS remembers permissions (camera). Falls back to ad-hoc signing.
+IDENTITY="Pause Local Signing"
+if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
+  codesign --force --sign "$IDENTITY" "$APP"
+else
+  echo "note: '$IDENTITY' certificate not found, signing ad-hoc (permissions reset on each build)"
+  codesign --force --sign - "$APP"
+fi
 echo "Built $APP"
 
 [ $install -eq 1 ] || exit 0
