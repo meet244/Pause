@@ -34,7 +34,7 @@ struct PopoverView: View {
 
     private var header: some View {
         HStack {
-            Color.clear.frame(width: 28, height: 28)
+            pauseButton
             Spacer()
             HStack(spacing: 2) {
                 segment("Now", .now)
@@ -55,6 +55,24 @@ struct PopoverView: View {
             .help("Settings")
         }
         .padding(.bottom, 14)
+    }
+
+    /// Small pause icon that opens the pause menu (only while breaks are running).
+    @ViewBuilder private var pauseButton: some View {
+        switch model.status {
+        case .working, .smartPaused:
+            Button { PauseMenu.show(for: model) } label: {
+                Image(systemName: "pause.circle.fill")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Pause breaks")
+        default:
+            Color.clear.frame(width: 28, height: 28)
+        }
     }
 
     private func segment(_ title: String, _ value: Tab) -> some View {
@@ -83,12 +101,10 @@ struct NowView: View {
                 .padding(.vertical, 8)
             actions
                 .padding(.top, 14)
-            VStack(spacing: 6) {
-                InfoRow(symbol: "bolt.fill", color: Theme.amber, title: "Current focus time",
-                        value: Format.friendly(model.currentStretch))
-                InfoRow(symbol: "leaf.fill", color: Theme.pink, title: "Upcoming break", value: upcomingBreak)
-                InfoRow(symbol: "zzz", color: .gray, title: "Snoozes left today", value: snoozesValue)
-                if showsPauseMenu { pauseMenu }
+            HStack(spacing: 8) {
+                StatTile(symbol: "bolt.fill", color: Theme.amber,
+                         value: Format.compact(model.currentStretch), label: "focus")
+                StatTile(symbol: "leaf.fill", color: Theme.pink, value: nextBreakLength, label: nextBreakLabel)
             }
             .padding(.top, 18)
         }
@@ -164,47 +180,18 @@ struct NowView: View {
         }
     }
 
-    private var showsPauseMenu: Bool {
-        switch model.status {
-        case .working, .smartPaused: return true
-        default: return false
-        }
-    }
-
-    private var pauseMenu: some View {
-        Button {
-            let menu = NSMenu()
-            for (title, duration) in PauseOption.timed {
-                menu.addItem(ClosureMenuItem(title: title) { model.pause(for: duration) })
-            }
-            menu.addItem(ClosureMenuItem(title: "Until tomorrow") { model.pauseUntilTomorrow() })
-            menu.addItem(ClosureMenuItem(title: "Until I resume") { model.pause(for: nil) })
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        } label: {
-            InfoRow(symbol: "pause.fill", color: Theme.sky, title: "Pause breaks", value: nil, chevron: true)
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: Values
 
-    private var upcomingBreak: String {
-        let s = model.settings
-        let next: BreakKind
-        switch model.status {
-        case let .working(_, kind, _): next = kind
-        default: next = .short
-        }
-        return next == .long ? "Long · \(Format.friendly(s.longBreak))" : "Short · \(Format.friendly(s.shortBreak))"
+    private var nextKind: BreakKind {
+        if case let .working(_, kind, _) = model.status { return kind }
+        return .short
     }
 
-    private var snoozesValue: String {
-        if model.isHardcore { return "Off in Hardcore" }
-        guard let left = model.snoozesLeftToday, let perDay = model.settings.strictness.snoozesPerDay else {
-            return "Unlimited"
-        }
-        return "\(left) / \(perDay)"
+    private var nextBreakLength: String {
+        Format.compact(nextKind == .long ? model.settings.longBreak : model.settings.shortBreak)
     }
+
+    private var nextBreakLabel: String { nextKind == .long ? "long break" : "short break" }
 }
 
 private struct HeroBlock: View {
@@ -237,40 +224,6 @@ private struct HeroBlock: View {
                     .padding(.top, clock == nil ? 4 : 0)
             }
         }
-    }
-}
-
-struct InfoRow: View {
-    let symbol: String
-    let color: Color
-    let title: String
-    let value: String?
-    var chevron = false
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: symbol, color: color)
-            Text(title)
-                .font(Theme.rounded(14.5, .medium))
-            Spacer(minLength: 8)
-            if let value {
-                Text(value)
-                    .font(Theme.rounded(14.5, .semibold).monospacedDigit())
-                    .foregroundStyle(Theme.text.opacity(0.92))
-            }
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.tertiary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 46)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(chevron && hovering ? Theme.fill.opacity(2) : Theme.fill))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
     }
 }
 
@@ -470,5 +423,43 @@ struct ScoreGauge: View {
             }
         }
         .frame(width: 190, height: 190)
+    }
+}
+
+/// The pause options menu, shown at the mouse.
+@MainActor
+enum PauseMenu {
+    static func show(for model: AppModel) {
+        let menu = NSMenu()
+        for (title, duration) in PauseOption.timed {
+            menu.addItem(ClosureMenuItem(title: title) { model.pause(for: duration) })
+        }
+        menu.addItem(ClosureMenuItem(title: "Until tomorrow") { model.pauseUntilTomorrow() })
+        menu.addItem(ClosureMenuItem(title: "Until I resume") { model.pause(for: nil) })
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+}
+
+/// Small tile: coloured icon, a short value and a one-word label.
+private struct StatTile: View {
+    let symbol: String
+    let color: Color
+    let value: String
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: symbol, color: color, size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value)
+                    .font(Theme.rounded(17, .semibold).monospacedDigit())
+                Text(label)
+                    .font(Theme.rounded(11.5))
+                    .foregroundStyle(Theme.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
     }
 }
