@@ -383,7 +383,7 @@ private struct PostureCoachSection: View {
                 HStack(spacing: 10) {
                     Text(lastCheckText).foregroundStyle(.secondary)
                     Button(coach.activity == .checking ? "Checking…" : "Check now") {
-                        Task { await model.checkPosture(announceGood: true) }
+                        Task { await model.checkPosture() }
                     }
                     .disabled(coach.activity != .idle || model.settings.postureBaseline == nil)
                 }
@@ -396,7 +396,7 @@ private struct PostureCoachSection: View {
         } header: {
             Text("Posture coach")
         } footer: {
-            Text("Every few minutes the camera turns on for about 2 seconds. Apple's on-device pose detector finds your eyes and shoulders, and Pause keeps only a few numbers about where they are, never a picture. Sit up straight, then click Calibrate. While this is on, it replaces the timed posture reminder. If you're too close or slouching badly, a big panel opens and watches live until you've fixed it. Distance is an estimate from the space between your eyes (about 6.3 cm for most people).")
+            Text("Every few minutes the camera turns on for about 2 seconds. Apple's on-device pose detector finds your eyes and shoulders, and Pause keeps only a few numbers about where they are, never a picture. Sit up straight, then click Calibrate. While this is on, it replaces the timed posture reminder. Checks are silent when your posture is good. If anything is off, or you're too close, a panel opens and watches live until you've fixed it. Distance is an estimate from the space between your eyes (about 6.3 cm for most people).")
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

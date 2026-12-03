@@ -241,7 +241,7 @@ final class PostureCoach: ObservableObject {
         activity = .calibrating
         defer { activity = .idle }
         countdownEnds = Date().addingTimeInterval(PostureCamera.calibrationLeadIn)
-        let metrics = await measure(warmUp: PostureCamera.calibrationLeadIn)
+        let metrics = await measure(warmUp: PostureCamera.calibrationLeadIn, showPreview: true)
         countdownEnds = nil
         finish(metrics == nil ? (problemShort, false) : ("Saved as your good posture", true))
         return metrics
@@ -252,8 +252,10 @@ final class PostureCoach: ObservableObject {
         guard activity == .idle else { return nil }
         activity = .checking
         defer { if activity == .checking { activity = .idle } }
-        guard let metrics = await measure(warmUp: PostureCamera.warmUp) else {
-            finish((problemShort, false))
+        // Checks are silent: no window while measuring, and nothing at all when posture is good.
+        guard let metrics = await measure(warmUp: PostureCamera.warmUp, showPreview: false) else {
+            session = nil
+            liveSample = nil
             return nil
         }
         let verdict = PostureEvaluator.evaluate(metrics, baseline: baseline, sensitivity: sensitivity,
@@ -261,16 +263,13 @@ final class PostureCoach: ObservableObject {
         lastVerdict = verdict
         lastCheck = Date()
         lastDistance = metrics.distanceCm
-        if verdict.isSevere {
-            // The big panel takes over from the small window.
-            session = nil
-            liveSample = nil
-            preview.hide(after: 0)
+        session = nil
+        liveSample = nil
+        if !verdict.isGood {
+            // Something's off: open the live panel and help fix it.
             activity = .idle
             startCorrection(baseline: baseline, sensitivity: sensitivity, minDistance: minDistance,
                             first: verdict, distance: metrics.distanceCm)
-        } else {
-            finish(verdict.isGood ? ("Good posture", true) : (verdict.issues.first!.advice, false))
         }
         return verdict
     }
@@ -287,11 +286,11 @@ final class PostureCoach: ObservableObject {
         problem == nil ? "Couldn't measure" : "Couldn't see you"
     }
 
-    private func measure(warmUp: TimeInterval) async -> PostureMetrics? {
+    private func measure(warmUp: TimeInterval, showPreview: Bool) async -> PostureMetrics? {
         willUseCamera?()
         result = nil
         liveSample = nil
-        preview.show(coach: self)
+        if showPreview { preview.show(coach: self) }
         do {
             let metrics = try await camera.measure(warmUp: warmUp)
             problem = nil

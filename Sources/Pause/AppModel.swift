@@ -150,7 +150,7 @@ final class AppModel: ObservableObject {
             && posture.activity == .idle && input.idleSeconds < 30
         if postureClock.tick(activeSeconds: active, intervalMinutes: settings.postureCheckMinutes,
                              allowed: checkAllowed) {
-            Task { await checkPosture(announceGood: false) }
+            Task { await checkPosture() }
         }
         process(events, now: now)
         if now.timeIntervalSince(lastSave) >= 60 { saveStats() }
@@ -261,8 +261,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// One camera check now. Shows the posture card if something is off.
-    func checkPosture(announceGood: Bool) async {
+    /// One camera check now. Silent when posture is good; opens the live correction panel when it isn't.
+    func checkPosture() async {
         guard let baseline = settings.postureBaseline else { return }
         // Don't take the camera from a call that's using it.
         guard !MeetingDetector.cameraInUse() else { return }
@@ -274,13 +274,8 @@ final class AppModel: ObservableObject {
             $0.postureChecks += 1
             if verdict.isGood { $0.postureGood += 1 }
         }
-        if verdict.isSevere {
-            playSound(Sounds.nudge)   // the big correction panel is already up
-        } else if let issue = verdict.issues.first {
-            playSound(Sounds.nudge)
-            onPostureAdvice?(issue.advice)
-        } else if announceGood {
-            onPostureAdvice?("Great posture")
+        if !verdict.isGood {
+            playSound(Sounds.nudge)   // the correction panel is already up
         }
     }
 
