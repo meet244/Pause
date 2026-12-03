@@ -3,8 +3,8 @@
 
     python3 scripts/make-sounds.py Resources/Sounds
 
-break-start.wav  warm two-note rising bell
-break-end.wav    bright four-note rising chime
+break-start.wav  two soft wooden taps, rising
+break-end.wav    three soft wooden taps, rising
 reminder.wav     one soft marimba-like tap
 """
 import math
@@ -16,10 +16,9 @@ import wave
 RATE = 44100
 
 
-def bell(freq, start, length, gain, partials):
+def bell(freq, start, length, gain, partials, attack=0.006):
     """One struck note. partials: (ratio, amplitude, decay per second)."""
     out = []
-    attack = 0.006
     for i in range(int(length * RATE)):
         t = i / RATE
         env_attack = min(1.0, t / attack)
@@ -73,24 +72,23 @@ def write(path, buf, peak=0.5):
         w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, s * scale)) * 32767)) for s in buf))
 
 
-# Bell-like spectrum: soft fundamental, a few inharmonic partials that fade faster.
-WARM_BELL = [(1.0, 1.0, 2.2), (2.0, 0.35, 3.5), (2.76, 0.18, 5.0), (5.4, 0.06, 9.0)]
-BRIGHT_BELL = [(1.0, 1.0, 2.8), (2.0, 0.4, 4.0), (3.0, 0.15, 6.0), (4.2, 0.08, 10.0)]
 MARIMBA = [(1.0, 1.0, 9.0), (4.0, 0.25, 30.0), (10.0, 0.05, 60.0)]
+# Same wooden tone, a little longer and with fewer highs, for the break sounds.
+SOFT_MARIMBA = [(1.0, 1.0, 6.5), (4.0, 0.14, 26.0)]
 
 
 def main(folder):
     os.makedirs(folder, exist_ok=True)
 
-    # Break starts: G5 then C6, unhurried.
-    start = mix([bell(783.99, 0.0, 2.0, 0.9, WARM_BELL),
-                 bell(1046.50, 0.18, 2.0, 0.75, WARM_BELL)], 2.3)
-    write(os.path.join(folder, "break-start.wav"), fade_tail(room(start)), peak=0.45)
+    # Break starts: two soft taps, D5 then A5.
+    start = mix([bell(587.33, 0.00, 0.9, 1.0, SOFT_MARIMBA, attack=0.012),
+                 bell(880.00, 0.16, 0.9, 0.9, SOFT_MARIMBA, attack=0.012)], 1.2)
+    write(os.path.join(folder, "break-start.wav"), fade_tail(room(start, wet=0.15), 0.2), peak=0.32)
 
-    # Break ends: C5 E5 G5 C6 rising arpeggio.
-    notes = [(523.25, 0.00), (659.25, 0.10), (783.99, 0.20), (1046.50, 0.30)]
-    end = mix([bell(f, t, 1.8, 0.7, BRIGHT_BELL) for f, t in notes], 2.2)
-    write(os.path.join(folder, "break-end.wav"), fade_tail(room(end)), peak=0.45)
+    # Break ends: three soft taps, D5 F#5 A5.
+    notes = [(587.33, 0.00), (739.99, 0.13), (880.00, 0.26)]
+    end = mix([bell(f, t, 0.9, 0.95, SOFT_MARIMBA, attack=0.012) for f, t in notes], 1.3)
+    write(os.path.join(folder, "break-end.wav"), fade_tail(room(end, wet=0.15), 0.2), peak=0.32)
 
     # Reminder: one soft wooden tap on A5.
     tap = mix([bell(880.0, 0.0, 0.6, 1.0, MARIMBA)], 0.7)
