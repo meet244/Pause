@@ -250,8 +250,8 @@ struct BreakView: View {
                     .frame(height: 44)
                 hint
                     .frame(height: 34)
-                    .padding(.top, 26)
-                    .padding(.bottom, 48)
+                    .padding(.top, 14)
+                    .padding(.bottom, 22)
             }
             .padding(.horizontal, 40)
         }
@@ -303,7 +303,7 @@ struct BreakView: View {
                 .buttonStyle(PillButtonStyle(prominent: true, height: 40))
         case let .onBreak(_, _, _, skipIn?):
             Button(skipIn > 0 ? "Skip in \(Int(skipIn.rounded(.up)))s" : "Skip") { model.skipBreak() }
-                .buttonStyle(PillButtonStyle(prominent: true, height: 40))
+                .buttonStyle(HoverPillButtonStyle(height: 40))
                 .disabled(skipIn > 0)
         default:
             EmptyView()
@@ -376,5 +376,36 @@ private struct KeyCap: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.18)))
+    }
+}
+
+/// Plain text that gains a soft pill background only while hovered.
+struct HoverPillButtonStyle: ButtonStyle {
+    var height: CGFloat = 40
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverBody(configuration: configuration, height: height)
+    }
+
+    private struct HoverBody: View {
+        let configuration: ButtonStyleConfiguration
+        let height: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(Theme.rounded(15, .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(.white.opacity(!isEnabled ? 0.3 : hovering ? 1 : 0.6))
+                .padding(.horizontal, 20)
+                .frame(height: height)
+                .background(Capsule().fill(Color.white.opacity(hovering && isEnabled ? 0.16 : 0)))
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.15), value: hovering)
+        }
     }
 }
