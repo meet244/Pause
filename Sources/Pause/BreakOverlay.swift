@@ -45,6 +45,8 @@ final class BreakOverlayController {
     private var holdTimer: Timer?
     private var holdStarted: Date?
     private var hideHintWork: DispatchWorkItem?
+    /// The app you were using when the break started; it gets focus back afterwards.
+    private var previousApp: NSRunningApplication?
 
     init(model: AppModel) {
         self.model = model
@@ -75,6 +77,8 @@ final class BreakOverlayController {
 
     private func show(_ kind: BreakKind) {
         current = (kind, Messages.breakTitle(kind), Messages.breakSubtitle(kind), Date())
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.processIdentifier == getpid() ? nil : front
         buildWindows(fade: true)
         NSApp.activate(ignoringOtherApps: true)
         installKeyMonitor()
@@ -121,12 +125,16 @@ final class BreakOverlayController {
         screenObserver = nil
         let closing = windows
         windows = []
+        let returnTo = previousApp
+        previousApp = nil
         guard !closing.isEmpty else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = Self.fade
             closing.forEach { $0.animator().alphaValue = 0 }
         }, completionHandler: {
             closing.forEach { $0.orderOut(nil) }
+            // Give the keyboard back, so typing continues where you left off.
+            if let returnTo, !returnTo.isTerminated, NSApp.isActive { returnTo.activate() }
         })
     }
 

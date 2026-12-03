@@ -13,11 +13,18 @@ public struct SchedulerInput: Equatable, Sendable {
     public var idleSeconds: TimeInterval
     public var screenLocked: Bool
     public var smartPause: SmartPauseReason?
+    /// A video is playing in the front app: sitting still then is watching, not being away.
+    public var videoPlaying: Bool
+    /// The Mac reported sleeping since the previous tick (a long gap without this is just a late timer).
+    public var sleptSinceLastTick: Bool
 
-    public init(idleSeconds: TimeInterval, screenLocked: Bool, smartPause: SmartPauseReason?) {
+    public init(idleSeconds: TimeInterval, screenLocked: Bool, smartPause: SmartPauseReason?,
+                videoPlaying: Bool = false, sleptSinceLastTick: Bool = false) {
         self.idleSeconds = idleSeconds
         self.screenLocked = screenLocked
         self.smartPause = smartPause
+        self.videoPlaying = videoPlaying
+        self.sleptSinceLastTick = sleptSinceLastTick
     }
 
     public static let active = SchedulerInput(idleSeconds: 0, screenLocked: false, smartPause: nil)
@@ -174,14 +181,14 @@ public struct BreakScheduler {
         }
 
         // A long gap between ticks means the Mac slept: treat it as time away.
-        if dt > Self.sleepGap, awaySince == nil {
+        if dt > Self.sleepGap, awaySince == nil, input.sleptSinceLastTick {
             awaySince = previous
             events += hideWarning()
             events.append(.wentAway)
             dt = 0
         }
 
-        let idleNow = input.screenLocked || input.idleSeconds >= settings.idleThreshold
+        let idleNow = input.screenLocked || (input.idleSeconds >= settings.idleThreshold && !input.videoPlaying)
         if awaySince == nil, idleNow {
             let idleFor = input.screenLocked ? 0 : input.idleSeconds
             awaySince = now.addingTimeInterval(-idleFor)

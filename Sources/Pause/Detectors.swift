@@ -9,6 +9,8 @@ import PauseCore
 final class IdleMonitor {
     private(set) var screenLocked = false
     private(set) var displaysAsleep = false
+    /// Last time macOS said it was going to sleep or had woken up.
+    private var lastSleepEvent = Date.distantPast
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     init() {
@@ -18,6 +20,8 @@ final class IdleMonitor {
         observe(distributed, "com.apple.screenIsUnlocked") { $0.screenLocked = false }
         observe(workspace, NSWorkspace.screensDidSleepNotification.rawValue) { $0.displaysAsleep = true }
         observe(workspace, NSWorkspace.screensDidWakeNotification.rawValue) { $0.displaysAsleep = false }
+        observe(workspace, NSWorkspace.willSleepNotification.rawValue) { $0.lastSleepEvent = Date() }
+        observe(workspace, NSWorkspace.didWakeNotification.rawValue) { $0.lastSleepEvent = Date() }
     }
 
     deinit {
@@ -37,6 +41,9 @@ final class IdleMonitor {
     }
 
     var lockedOrAsleep: Bool { screenLocked || displaysAsleep }
+
+    /// Whether the Mac slept (or woke) after `date`. A long timer gap without this is not sleep.
+    func slept(since date: Date) -> Bool { lastSleepEvent >= date }
 }
 
 /// Camera and microphone "in use by any app" checks. No permission needed.
@@ -126,7 +133,8 @@ enum VideoDetector {
             list.map {
                 PowerAssertion(pid: pid.int32Value,
                                processName: $0["Process Name"] as? String ?? "",
-                               type: $0["AssertType"] as? String ?? "")
+                               type: $0["AssertType"] as? String ?? "",
+                               onBehalfOf: ($0["AssertionOnBehalfOfPID"] as? NSNumber)?.int32Value)
             }
         }
     }
@@ -136,19 +144,28 @@ enum VideoDetector {
 final class SmartPauseMonitor {
     static let pollInterval: TimeInterval = 5
     private(set) var reason: SmartPauseReason?
+    /// Checked on every poll, even with the video smart pause off: watching isn't being away.
+    private(set) var videoPlaying = false
     private var lastPoll = Date.distantPast
 
     func poll(settings: PauseSettings, now: Date = Date()) -> SmartPauseReason? {
         guard now.timeIntervalSince(lastPoll) >= Self.pollInterval else { return reason }
         lastPoll = now
-        reason = Self.currentReason(settings: settings)
+        videoPlaying = Self.frontAppIsPlayingVideo()
+        reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying)
         return reason
     }
 
     /// Forces a fresh check on the next poll (e.g. after settings change).
     func invalidate() { lastPoll = .distantPast }
 
-    static func currentReason(settings: PauseSettings) -> SmartPauseReason? {
+    static func frontAppIsPlayingVideo() -> Bool {
+        DetectionRules.isVideoPlaying(VideoDetector.assertions(),
+                                      frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                      ownPID: getpid())
+    }
+
+    static func currentReason(settings: PauseSettings, videoPlaying: Bool? = nil) -> SmartPauseReason? {
         if settings.pauseForMeetings {
             if MeetingDetector.cameraInUse() { return .meeting }
             if settings.meetingTrigger == .cameraOrMic, MeetingDetector.micInUse() { return .meeting }
@@ -157,10 +174,7 @@ final class SmartPauseMonitor {
            DetectionRules.isScreenSharing(runningProcessNames: ScreenShareDetector.runningProcessNames()) {
             return .screenSharing
         }
-        if settings.pauseForVideo,
-           DetectionRules.isVideoPlaying(VideoDetector.assertions(),
-                                         frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                                         ownPID: getpid()) {
+        if settings.pauseForVideo, videoPlaying ?? frontAppIsPlayingVideo() {
             return .video
         }
         return nil

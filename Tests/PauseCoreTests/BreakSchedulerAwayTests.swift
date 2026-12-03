@@ -71,7 +71,8 @@ final class BreakSchedulerAwayTests: XCTestCase {
     func testSleepGapCountsAsNaturalBreak() {
         var h = Harness()
         h.run(100)
-        let out = h.jump(7200)
+        let slept = SchedulerInput(idleSeconds: 0, screenLocked: false, smartPause: nil, sleptSinceLastTick: true)
+        let out = h.jump(7200, input: slept)
         XCTAssertEqual(out, [.wentAway, .returned(naturalBreak: true, awayFor: 7200, stretch: 100)])
         XCTAssertFalse(h.events.contains { if case .breakStarted = $0 { return true } else { return false } })
         XCTAssertEqual(h.remaining, 1200)
@@ -159,5 +160,34 @@ final class BreakSchedulerAwayTests: XCTestCase {
         XCTAssertTrue(h.events.contains(.newDay))
         XCTAssertEqual(h.s.snoozesUsedToday, 0)
         XCTAssertEqual(h.s.snoozesLeftToday, 3)
+    }
+
+    /// A late timer (App Nap) is not sleep: the time counts as work, no "welcome back".
+    func testGapWithoutSleepCountsAsWork() {
+        var h = Harness()
+        h.run(100)
+        XCTAssertEqual(h.jump(40), [])
+        XCTAssertEqual(h.remaining, 1060)
+        XCTAssertEqual(h.s.currentStretch, 140)
+    }
+
+    /// Watching a video without touching anything is still screen time, not time away.
+    func testVideoPlayingPreventsAway() {
+        var h = Harness()
+        for i in 1...400 {
+            h.clock += 1
+            let watching = SchedulerInput(idleSeconds: TimeInterval(i), screenLocked: false, smartPause: nil,
+                                          videoPlaying: true)
+            h.events += h.s.tick(now: h.now, input: watching)
+        }
+        XCTAssertFalse(h.events.contains(.wentAway))
+        XCTAssertEqual(h.remaining, 800)
+    }
+
+    func testLockedScreenIsAwayEvenWithVideo() {
+        var h = Harness()
+        h.run(10)
+        let lockedWithVideo = SchedulerInput(idleSeconds: 0, screenLocked: true, smartPause: nil, videoPlaying: true)
+        XCTAssertEqual(h.run(1, input: lockedWithVideo), [.wentAway])
     }
 }

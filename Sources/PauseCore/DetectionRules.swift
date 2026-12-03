@@ -5,11 +5,14 @@ public struct PowerAssertion: Equatable, Sendable {
     public var pid: Int32
     public var processName: String
     public var type: String
+    /// Set when a helper process holds the assertion for an app (e.g. Safari's WebKit GPU process).
+    public var onBehalfOf: Int32?
 
-    public init(pid: Int32, processName: String, type: String) {
+    public init(pid: Int32, processName: String, type: String, onBehalfOf: Int32? = nil) {
         self.pid = pid
         self.processName = processName
         self.type = type
+        self.onBehalfOf = onBehalfOf
     }
 }
 
@@ -29,7 +32,7 @@ public enum DetectionRules {
         guard let front = frontmostPID else { return false }
         return assertions.contains {
             $0.type == "PreventUserIdleDisplaySleep"
-                && $0.pid == front
+                && ($0.pid == front || $0.onBehalfOf == front)
                 && $0.pid != ownPID
                 && !ignoredAssertionOwners.contains($0.processName)
         }

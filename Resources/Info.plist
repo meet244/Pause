@@ -18,5 +18,6 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSSupportsSuddenTermination</key><false/>
+    <key>NSAppSleepDisabled</key><true/>
 </dict>
 </plist>

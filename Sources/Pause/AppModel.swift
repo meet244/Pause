@@ -69,6 +69,9 @@ final class AppModel: ObservableObject {
     private let smart = SmartPauseMonitor()
     private var timer: Timer?
     private var lastSave = Date()
+    private var lastTick = Date()
+    /// Keeps macOS from napping Pause, so the break timer never runs late.
+    private var activity: NSObjectProtocol?
 
     init() {
         var loaded = PauseSettings()
@@ -88,6 +91,9 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Pause keeps the break timer on time")
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -113,9 +119,14 @@ final class AppModel: ObservableObject {
 
     private func tick() {
         let now = Date()
+        let previousTick = lastTick
+        lastTick = now
+        let reason = smart.poll(settings: settings, now: now)
         let input = SchedulerInput(idleSeconds: idle.idleSeconds,
                                    screenLocked: idle.lockedOrAsleep,
-                                   smartPause: smart.poll(settings: settings, now: now))
+                                   smartPause: reason,
+                                   videoPlaying: smart.videoPlaying,
+                                   sleptSinceLastTick: idle.slept(since: previousTick))
         let events = scheduler.tick(now: now, input: input)
         let active = scheduler.lastTickActiveSeconds
         if active != 0 {

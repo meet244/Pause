@@ -29,4 +29,11 @@ final class DetectionRulesTests: XCTestCase {
         XCTAssertTrue(DetectionRules.isScreenSharing(runningProcessNames: ["screensharingd"]))
         XCTAssertFalse(DetectionRules.isScreenSharing(runningProcessNames: ["Finder", "ScreenTimeAgent", "cameracaptured"]))
     }
+
+    /// Safari plays video in a WebKit helper that asserts on behalf of the Safari app.
+    func testVideoOnBehalfOfFrontmostApp() {
+        let a = [PowerAssertion(pid: 50, processName: "com.apple.WebKit.GPU", type: display, onBehalfOf: 10)]
+        XCTAssertTrue(DetectionRules.isVideoPlaying(a, frontmostPID: 10, ownPID: 99))
+        XCTAssertFalse(DetectionRules.isVideoPlaying(a, frontmostPID: 11, ownPID: 99))
+    }
 }
