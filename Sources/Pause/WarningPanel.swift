@@ -99,8 +99,9 @@ struct WarningView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RollingText(text: Format.clock(remaining),
-                        font: .system(size: 24, weight: .semibold, design: .rounded))
+            CountdownTimeline(endsAt: model.now.addingTimeInterval(remaining)) { left in
+                RollingText(text: Format.clock(left), font: .system(size: 24, weight: .semibold, design: .rounded))
+            }
                 .padding(.trailing, 8)
             Button("Start break now") { model.startBreakNow() }
                 .buttonStyle(PillButtonStyle(prominent: true, height: 34))

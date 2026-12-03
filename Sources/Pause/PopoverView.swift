@@ -117,27 +117,27 @@ struct NowView: View {
         case let .working(remaining, next, warning):
             HeroBlock(symbol: "hourglass", tint: warning ? Theme.gold : Theme.secondary,
                       caption: next == .long ? "Long break starts in" : "Break starts in",
-                      clock: Format.clock(remaining), clockTint: warning ? Theme.gold : Theme.text)
+                      clock: .until(model.now.addingTimeInterval(remaining)), clockTint: warning ? Theme.gold : Theme.text)
         case let .smartPaused(reason, remaining, waiting):
             HeroBlock(symbol: reason.symbol, tint: Theme.sky, caption: reason.headline,
-                      clock: waiting ? nil : Format.clock(remaining), clockTint: Theme.text,
+                      clock: waiting ? nil : .until(model.now.addingTimeInterval(remaining)), clockTint: Theme.text,
                       note: waiting ? "A break is waiting until you're done." : "Breaks will wait until you're done.")
         case let .paused(until):
             if let until {
                 HeroBlock(symbol: "pause.circle.fill", tint: Theme.secondary, caption: "Paused · resuming in",
-                          clock: Format.clock(until.timeIntervalSince(model.now)), clockTint: Theme.text)
+                          clock: .until(until), clockTint: Theme.text)
             } else {
                 HeroBlock(symbol: "pause.circle.fill", tint: Theme.secondary, caption: "Paused",
                           clock: nil, clockTint: Theme.text, note: "Paused until you resume.")
             }
         case let .away(since):
             HeroBlock(symbol: "moon.zzz.fill", tint: Theme.violet, caption: "Paused while you're away",
-                      clock: Format.clock(model.now.timeIntervalSince(since)), clockTint: Theme.secondary,
+                      clock: .text(Format.clock(model.now.timeIntervalSince(since))), clockTint: Theme.secondary,
                       note: "Pause picks up again when you're back.")
         case let .onBreak(kind, remaining, _, _):
             HeroBlock(symbol: "leaf.fill", tint: Theme.mint,
                       caption: kind == .long ? "You're on a long break" : "You're on a break",
-                      clock: Format.clock(remaining), clockTint: Theme.text)
+                      clock: .until(model.now.addingTimeInterval(remaining)), clockTint: Theme.text)
         case .breakDone:
             HeroBlock(symbol: "checkmark.circle.fill", tint: Theme.mint, caption: "Break complete",
                       clock: nil, clockTint: Theme.text, note: "Press I'm back when you're ready.")
@@ -195,12 +195,21 @@ struct NowView: View {
 }
 
 private struct HeroBlock: View {
+    enum Clock {
+        /// Counts down to a moment, redrawn on exact second boundaries.
+        case until(Date)
+        /// A fixed piece of text (e.g. time away, counting up).
+        case text(String)
+    }
+
     let symbol: String
     let tint: Color
     let caption: String
-    let clock: String?
+    let clock: Clock?
     let clockTint: Color
     var note: String? = nil
+
+    private static let clockFont = Font.system(size: 54, weight: .semibold, design: .rounded)
 
     var body: some View {
         VStack(spacing: 6) {
@@ -212,9 +221,15 @@ private struct HeroBlock: View {
                     .font(Theme.rounded(15, .medium))
                     .foregroundStyle(Theme.secondary)
             }
-            if let clock {
-                RollingText(text: clock, font: .system(size: 54, weight: .semibold, design: .rounded),
-                            color: clockTint)
+            switch clock {
+            case let .until(endsAt):
+                CountdownTimeline(endsAt: endsAt) { left in
+                    RollingText(text: Format.clock(left), font: Self.clockFont, color: clockTint)
+                }
+            case let .text(text):
+                RollingText(text: text, font: Self.clockFont, color: clockTint)
+            case nil:
+                EmptyView()
             }
             if let note {
                 Text(note)

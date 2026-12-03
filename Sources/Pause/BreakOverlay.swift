@@ -265,7 +265,6 @@ struct BreakView: View {
 
     private var ring: some View {
         let progress = isDone ? 1 : max(0, min(1, (total - remaining) / total))
-        let underMinute = remaining < 60
         return ZStack {
             Circle()
                 .stroke(Color.white.opacity(0.08), lineWidth: 8)
@@ -281,14 +280,18 @@ struct BreakView: View {
                     Text("Done")
                         .font(.system(size: 96, weight: .light, design: .rounded))
                 } else {
-                    RollingText(text: Format.breakClock(remaining),
-                                font: .system(size: underMinute ? 160 : 116, weight: .light, design: .rounded))
-                    Text(underMinute ? "seconds" : "minutes")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .tracking(3)
-                        .textCase(.uppercase)
-                        .foregroundStyle(Theme.tertiary)
-                        .padding(.top, -6)
+                    CountdownTimeline(endsAt: model.now.addingTimeInterval(remaining)) { left in
+                        VStack(spacing: 0) {
+                            RollingText(text: Format.breakClock(left),
+                                        font: .system(size: left < 60 ? 160 : 116, weight: .light, design: .rounded))
+                            Text(left < 60 ? "seconds" : "minutes")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .tracking(3)
+                                .textCase(.uppercase)
+                                .foregroundStyle(Theme.tertiary)
+                                .padding(.top, -6)
+                        }
+                    }
                 }
             }
         }

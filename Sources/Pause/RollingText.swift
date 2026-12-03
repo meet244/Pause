@@ -1,4 +1,5 @@
 import SwiftUI
+import PauseCore
 
 /// Text whose characters roll like an odometer when they change:
 /// the old digit slides down and out while the new one drops in from above.
@@ -46,5 +47,18 @@ private struct RollingCharacter: View {
                 .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom)
         )
+    }
+}
+
+/// Redraws once a second exactly on the countdown's own second boundaries,
+/// so every number shows (no 46 → 44 jumps from an out-of-step app timer).
+struct CountdownTimeline<Content: View>: View {
+    let endsAt: Date
+    @ViewBuilder let content: (TimeInterval) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: Countdown.anchor(endsAt: endsAt, now: Date()), by: 1)) { context in
+            content(max(0, endsAt.timeIntervalSince(context.date)))
+        }
     }
 }
