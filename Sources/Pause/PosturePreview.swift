@@ -152,13 +152,28 @@ struct PoseOverlay: View {
             if let l = s.leftShoulder, let r = s.rightShoulder {
                 let ls = point(l), rs = point(r)
                 let neck = CGPoint(x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2)
-                lines.move(to: ls)
-                lines.addLine(to: rs)
                 lines.move(to: neck)
                 lines.addLine(to: eyeMid)
+
+                // A faint level line through the shoulders: they should sit on it.
+                let half = abs(rs.x - ls.x) * 0.65
+                var guide = Path()
+                guide.move(to: CGPoint(x: neck.x - half, y: neck.y))
+                guide.addLine(to: CGPoint(x: neck.x + half, y: neck.y))
+                context.stroke(guide, with: .color(.white.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+
+                // Shoulder line: green when level, gold when tilted.
+                let tilt = abs(atan2(rs.y - ls.y, rs.x - ls.x) * 180 / .pi)
+                let level = min(tilt, 180 - tilt) <= 6
+                let shoulderColor = level ? Theme.mint : Theme.gold
+                var shoulderLine = Path()
+                shoulderLine.move(to: ls)
+                shoulderLine.addLine(to: rs)
+                context.stroke(shoulderLine, with: .color(shoulderColor), lineWidth: 3)
                 for p in [ls, rs] {
                     context.fill(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)),
-                                 with: .color(Theme.mint))
+                                 with: .color(shoulderColor))
                 }
             }
             context.stroke(lines, with: .color(.white.opacity(0.7)), lineWidth: 2)

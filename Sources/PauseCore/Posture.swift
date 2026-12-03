@@ -169,6 +169,8 @@ public enum PostureEvaluator {
     static let leanIn = 0.18          // face 18% bigger
     static let headTiltDegrees = 12.0
     static let shoulderTiltDegrees = 8.0
+    /// Sitting straight means level shoulders: more than this off horizontal counts as uneven.
+    static let levelShoulderDegrees = 6.0
 
     /// Any distance under the minimum counts as at least this bad, so it always opens the big panel.
     static let tooCloseFloor = 1.75
@@ -185,8 +187,12 @@ public enum PostureEvaluator {
             (.leaningIn, b.faceSize > 0 ? max(0, m.faceSize / b.faceSize - 1) / (leanIn * f) : 0),
             (.headTilted, abs(m.headTilt - b.headTilt) / (headTiltDegrees * f)),
         ]
-        if let now = m.shoulderTilt, let base = b.shoulderTilt {
-            ratios.append((.shouldersUneven, abs(now - base) / (shoulderTiltDegrees * f)))
+        if let now = m.shoulderTilt {
+            var uneven = abs(now) / (levelShoulderDegrees * f)
+            if let base = b.shoulderTilt {
+                uneven = max(uneven, abs(now - base) / (shoulderTiltDegrees * f))
+            }
+            ratios.append((.shouldersUneven, uneven))
         }
         if let distance = m.distanceCm, let minimum = minDistanceCm, distance < minimum {
             ratios.append((.tooClose, max(tooCloseFloor, 1 + (minimum - distance) / (minimum * 0.15))))

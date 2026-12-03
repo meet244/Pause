@@ -278,4 +278,34 @@ final class PostureTests: XCTestCase {
         XCTAssertTrue(s.checkScreenDistance)
         XCTAssertEqual(s.minScreenDistanceCm, 50)
     }
+
+    // MARK: Level shoulders
+
+    private func shoulders(tilt degrees: Double) -> PostureMetrics {
+        var s = upright()
+        s.rightShoulder!.y = 0.3 + 0.4 * tan(degrees * .pi / 180)
+        s.leftEye.y = 0.6 + 0.2 * tan(degrees * .pi / 180) / 2   // keep the head height about the same
+        s.rightEye.y = s.leftEye.y
+        return PostureMetrics(sample: s)
+    }
+
+    /// Sitting straight means level shoulders, even if they were tilted when you calibrated.
+    func testTiltedShouldersCountEvenIfCalibratedTilted() {
+        let tilted = shoulders(tilt: 10)
+        let v = PostureEvaluator.evaluate(tilted, baseline: tilted, sensitivity: .normal)
+        XCTAssertTrue(v.issues.contains(.shouldersUneven))
+    }
+
+    func testNearlyLevelShouldersAreFine() {
+        let v = PostureEvaluator.evaluate(shoulders(tilt: 3), baseline: baseline, sensitivity: .normal)
+        XCTAssertFalse(v.issues.contains(.shouldersUneven))
+    }
+
+    func testLevelThresholdFollowsSensitivity() {
+        let seven = shoulders(tilt: 7)
+        XCTAssertTrue(PostureEvaluator.evaluate(seven, baseline: seven, sensitivity: .normal).issues.contains(.shouldersUneven))
+        XCTAssertFalse(PostureEvaluator.evaluate(seven, baseline: seven, sensitivity: .gentle).issues.contains(.shouldersUneven))
+        let four = shoulders(tilt: 4)
+        XCTAssertTrue(PostureEvaluator.evaluate(four, baseline: four, sensitivity: .strict).issues.contains(.shouldersUneven))
+    }
 }
