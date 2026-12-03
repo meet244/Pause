@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var warning: WarningPanelController!
     private var overlay: BreakOverlayController!
     private let pill = NudgePillController()
+    private var settingsWindow: SettingsWindowController!
+    private var welcome: WelcomeWindowController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
@@ -17,7 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = BreakOverlayController(model: model)
         model.onNudge = { [pill] kind in pill.show(kind) }
         model.onWelcomeBack = { [pill] in pill.show(symbol: "sun.max.fill", text: Messages.welcomeBack, color: Theme.gold) }
+        settingsWindow = SettingsWindowController(model: model)
+        model.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
+        welcome = WelcomeWindowController(model: model)
         model.start()
+        welcome.showIfNeeded()
+        if let raw = UserDefaults.standard.string(forKey: "openSettings"), let section = SettingsSection(rawValue: raw) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.settingsWindow.show(section: section) }
+        }
         if let name = UserDefaults.standard.string(forKey: "previewNudge"), let kind = NudgeKind(rawValue: name) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.model.previewNudge(kind) }
         }
