@@ -31,13 +31,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         model.$status.combineLatest(model.$settings)
             .receive(on: RunLoop.main)
             .sink { [weak self] status, settings in
-                self?.render(status, showTime: settings.menuBarShowsTime)
+                self?.render(status, style: settings.menuBarStyle)
                 if case .onBreak = status, self?.popover.isShown == true { self?.popover.performClose(nil) }
             }
             .store(in: &cancellables)
     }
 
-    private func render(_ status: SchedulerStatus, showTime: Bool) {
+    private func render(_ status: SchedulerStatus, style: MenuBarStyle) {
         guard let button = item.button else { return }
         var symbol = "eye"
         var title = ""
@@ -57,8 +57,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Pause")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
         image?.isTemplate = true
-        button.image = image
-        let text = showTime && !title.isEmpty ? " " + title : ""
+        // Time only: just the text; the icon comes back when there's no time to show (paused, away).
+        let timeOnly = style == .timeOnly && !title.isEmpty
+        button.image = timeOnly ? nil : image
+        let text: String
+        switch style {
+        case .iconOnly: text = ""
+        case .iconAndTime: text = title.isEmpty ? "" : " " + title
+        case .timeOnly: text = title
+        }
         button.attributedTitle = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
             .baselineOffset: 0.5,

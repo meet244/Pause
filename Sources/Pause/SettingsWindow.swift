@@ -115,9 +115,8 @@ private struct GeneralPane: View {
         Form {
             Section {
                 Toggle("Start Pause when I log in", isOn: $model.settings.launchAtLogin)
-                Picker("Menu bar shows", selection: $model.settings.menuBarShowsTime) {
-                    Text("Icon and time left").tag(true)
-                    Text("Icon only").tag(false)
+                Picker("Menu bar shows", selection: $model.settings.menuBarStyle) {
+                    ForEach(MenuBarStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
             Section {

@@ -57,4 +57,20 @@ final class SettingsTests: XCTestCase {
         s.debugWorkSeconds = 30
         XCTAssertEqual(s.workInterval, 30)
     }
+
+    func testMenuBarStyleDefaultsToIconAndTime() {
+        XCTAssertEqual(PauseSettings().menuBarStyle, .iconAndTime)
+    }
+
+    func testOldIconOnlySettingStillLoads() throws {
+        let s = try JSONDecoder().decode(PauseSettings.self, from: Data(#"{"menuBarShowsTime":false}"#.utf8))
+        XCTAssertEqual(s.menuBarStyle, .iconOnly)
+    }
+
+    func testTimeOnlyRoundTrip() throws {
+        var s = PauseSettings()
+        s.menuBarStyle = .timeOnly
+        let back = try JSONDecoder().decode(PauseSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.menuBarStyle, .timeOnly)
+    }
 }

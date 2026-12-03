@@ -54,6 +54,19 @@ public struct NudgeSetting: Codable, Equatable, Sendable {
     }
 }
 
+/// What the menu bar item shows.
+public enum MenuBarStyle: String, Codable, CaseIterable, Sendable {
+    case iconAndTime, iconOnly, timeOnly
+
+    public var title: String {
+        switch self {
+        case .iconAndTime: return "Icon and time left"
+        case .iconOnly: return "Icon only"
+        case .timeOnly: return "Time only"
+        }
+    }
+}
+
 public enum MeetingTrigger: String, Codable, CaseIterable, Sendable {
     case camera, cameraOrMic
 }
@@ -76,7 +89,7 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     public var strictness: Strictness = .balanced
     public var soundsEnabled = true
     public var soundVolume = 0.7
-    public var menuBarShowsTime = true
+    public var menuBarStyle: MenuBarStyle = .iconAndTime
     public var launchAtLogin = false
     public var nudges: [NudgeKind: NudgeSetting] = PauseSettings.defaultNudges
     public var pauseForMeetings = true
@@ -115,11 +128,42 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case workMinutes, shortBreakSeconds, longBreaksEnabled, longBreakEvery, longBreakMinutes
         case warningSeconds, keepBreakUntilBack, strictness, soundsEnabled, soundVolume
-        case menuBarShowsTime, launchAtLogin, nudges, pauseForMeetings, meetingTrigger
+        case menuBarStyle, menuBarShowsTime, launchAtLogin, nudges, pauseForMeetings, meetingTrigger
         case pauseForScreenSharing, pauseForVideo, idleThresholdMinutes, countAwayAsBreak
         case hasCompletedOnboarding, debugWorkSeconds
         case postureCoachEnabled, postureCheckMinutes, postureSensitivity, postureBaseline
         case checkScreenDistance, minScreenDistanceCm
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(workMinutes, forKey: .workMinutes)
+        try c.encode(shortBreakSeconds, forKey: .shortBreakSeconds)
+        try c.encode(longBreaksEnabled, forKey: .longBreaksEnabled)
+        try c.encode(longBreakEvery, forKey: .longBreakEvery)
+        try c.encode(longBreakMinutes, forKey: .longBreakMinutes)
+        try c.encode(warningSeconds, forKey: .warningSeconds)
+        try c.encode(keepBreakUntilBack, forKey: .keepBreakUntilBack)
+        try c.encode(strictness, forKey: .strictness)
+        try c.encode(soundsEnabled, forKey: .soundsEnabled)
+        try c.encode(soundVolume, forKey: .soundVolume)
+        try c.encode(menuBarStyle, forKey: .menuBarStyle)
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(nudges, forKey: .nudges)
+        try c.encode(pauseForMeetings, forKey: .pauseForMeetings)
+        try c.encode(meetingTrigger, forKey: .meetingTrigger)
+        try c.encode(pauseForScreenSharing, forKey: .pauseForScreenSharing)
+        try c.encode(pauseForVideo, forKey: .pauseForVideo)
+        try c.encode(idleThresholdMinutes, forKey: .idleThresholdMinutes)
+        try c.encode(countAwayAsBreak, forKey: .countAwayAsBreak)
+        try c.encode(hasCompletedOnboarding, forKey: .hasCompletedOnboarding)
+        try c.encodeIfPresent(debugWorkSeconds, forKey: .debugWorkSeconds)
+        try c.encode(postureCoachEnabled, forKey: .postureCoachEnabled)
+        try c.encode(postureCheckMinutes, forKey: .postureCheckMinutes)
+        try c.encode(postureSensitivity, forKey: .postureSensitivity)
+        try c.encodeIfPresent(postureBaseline, forKey: .postureBaseline)
+        try c.encode(checkScreenDistance, forKey: .checkScreenDistance)
+        try c.encode(minScreenDistanceCm, forKey: .minScreenDistanceCm)
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,7 +182,9 @@ public struct PauseSettings: Codable, Equatable, Sendable {
         strictness = value(.strictness, d.strictness)
         soundsEnabled = value(.soundsEnabled, d.soundsEnabled)
         soundVolume = value(.soundVolume, d.soundVolume)
-        menuBarShowsTime = value(.menuBarShowsTime, d.menuBarShowsTime)
+        // Older settings stored a yes/no "show time" flag.
+        let oldShowsTime: Bool = value(.menuBarShowsTime, true)
+        menuBarStyle = value(.menuBarStyle, oldShowsTime ? .iconAndTime : .iconOnly)
         launchAtLogin = value(.launchAtLogin, d.launchAtLogin)
         let decodedNudges: [NudgeKind: NudgeSetting] = value(.nudges, [:])
         nudges = PauseSettings.defaultNudges.merging(decodedNudges) { _, new in new }
