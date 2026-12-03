@@ -11,9 +11,32 @@ public struct DayStats: Codable, Equatable, Sendable {
     /// For each finished work stretch: how far it ran past the break interval.
     public var overruns: [TimeInterval] = []
     public var longestStretch: TimeInterval = 0
+    /// Camera posture checks run today, and how many found good posture.
+    public var postureChecks = 0
+    public var postureGood = 0
 
     public init(day: String) {
         self.day = day
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case day, screenTime, breaksTaken, naturalBreaks, breaksSkipped, snoozes, overruns, longestStretch
+        case postureChecks, postureGood
+    }
+
+    /// Fields added later default to zero, so older stats files keep loading.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        day = try c.decode(String.self, forKey: .day)
+        screenTime = try c.decodeIfPresent(TimeInterval.self, forKey: .screenTime) ?? 0
+        breaksTaken = try c.decodeIfPresent(Int.self, forKey: .breaksTaken) ?? 0
+        naturalBreaks = try c.decodeIfPresent(Int.self, forKey: .naturalBreaks) ?? 0
+        breaksSkipped = try c.decodeIfPresent(Int.self, forKey: .breaksSkipped) ?? 0
+        snoozes = try c.decodeIfPresent(Int.self, forKey: .snoozes) ?? 0
+        overruns = try c.decodeIfPresent([TimeInterval].self, forKey: .overruns) ?? []
+        longestStretch = try c.decodeIfPresent(TimeInterval.self, forKey: .longestStretch) ?? 0
+        postureChecks = try c.decodeIfPresent(Int.self, forKey: .postureChecks) ?? 0
+        postureGood = try c.decodeIfPresent(Int.self, forKey: .postureGood) ?? 0
     }
 
     public mutating func recordStretch(_ length: TimeInterval, interval: TimeInterval) {

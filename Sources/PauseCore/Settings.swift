@@ -86,6 +86,12 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     public var idleThresholdMinutes = 5
     public var countAwayAsBreak = true
     public var hasCompletedOnboarding = false
+    /// Camera posture checks (off until you turn them on and calibrate).
+    public var postureCoachEnabled = false
+    public var postureCheckMinutes = 5
+    public var postureSensitivity: PostureSensitivity = .normal
+    /// Your "sitting well" posture, captured by Calibrate.
+    public var postureBaseline: PostureMetrics?
     /// Testing aid: overrides the work interval in seconds.
     public var debugWorkSeconds: Int?
 
@@ -109,6 +115,7 @@ public struct PauseSettings: Codable, Equatable, Sendable {
         case menuBarShowsTime, launchAtLogin, nudges, pauseForMeetings, meetingTrigger
         case pauseForScreenSharing, pauseForVideo, idleThresholdMinutes, countAwayAsBreak
         case hasCompletedOnboarding, debugWorkSeconds
+        case postureCoachEnabled, postureCheckMinutes, postureSensitivity, postureBaseline
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,5 +146,9 @@ public struct PauseSettings: Codable, Equatable, Sendable {
         countAwayAsBreak = value(.countAwayAsBreak, d.countAwayAsBreak)
         hasCompletedOnboarding = value(.hasCompletedOnboarding, d.hasCompletedOnboarding)
         debugWorkSeconds = value(.debugWorkSeconds, d.debugWorkSeconds)
+        postureCoachEnabled = value(.postureCoachEnabled, d.postureCoachEnabled)
+        postureCheckMinutes = value(.postureCheckMinutes, d.postureCheckMinutes)
+        postureSensitivity = value(.postureSensitivity, d.postureSensitivity)
+        postureBaseline = value(.postureBaseline, d.postureBaseline)
     }
 }

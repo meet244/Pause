@@ -1,0 +1,168 @@
+import XCTest
+@testable import PauseCore
+
+final class PostureTests: XCTestCase {
+    /// Eyes at y 0.6, shoulders at y 0.3, square frame.
+    private func upright(aspect: Double = 1) -> PostureSample {
+        PostureSample(leftEye: Point2(x: 0.4, y: 0.6), rightEye: Point2(x: 0.6, y: 0.6),
+                      leftShoulder: Point2(x: 0.3, y: 0.3), rightShoulder: Point2(x: 0.7, y: 0.3), aspect: aspect)
+    }
+
+    private var baseline: PostureMetrics { PostureMetrics(sample: upright()) }
+
+    // MARK: Measurements
+
+    func testMetricsFromSample() {
+        let m = baseline
+        XCTAssertEqual(m.eyeY, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(m.faceSize, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(m.headTilt, 0, accuracy: 1e-9)
+        XCTAssertEqual(m.headHeight!, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(m.shoulderTilt!, 0, accuracy: 1e-9)
+    }
+
+    func testTiltUsesAspectRatio() {
+        // On a 16:9 frame a 0.1 x-step is wider than a 0.1 y-step.
+        var s = upright(aspect: 16.0 / 9.0)
+        s.rightEye = Point2(x: 0.6, y: 0.6 + 0.2 * 16.0 / 9.0 * tan(10 * .pi / 180))
+        XCTAssertEqual(PostureMetrics(sample: s).headTilt, 10, accuracy: 0.01)
+    }
+
+    func testFaceOnlySampleHasNoShoulderMetrics() {
+        var s = upright()
+        s.leftShoulder = nil
+        s.rightShoulder = nil
+        let m = PostureMetrics(sample: s)
+        XCTAssertNil(m.headHeight)
+        XCTAssertNil(m.shoulderTilt)
+    }
+
+    func testMedianIgnoresOutlier() {
+        var odd = upright()
+        odd.leftEye.y = 0.2
+        odd.rightEye.y = 0.2
+        let all = [upright(), upright(), odd].map(PostureMetrics.init(sample:))
+        XCTAssertEqual(PostureMetrics.median(all)!.eyeY, 0.6, accuracy: 1e-9)
+        XCTAssertNil(PostureMetrics.median([]))
+    }
+
+    // MARK: Verdict
+
+    func testSamePostureIsPerfect() {
+        let v = PostureEvaluator.evaluate(baseline, baseline: baseline, sensitivity: .normal)
+        XCTAssertEqual(v.score, 100)
+        XCTAssertEqual(v.issues, [])
+        XCTAssertTrue(v.isGood)
+    }
+
+    func testSlouchingIsCaught() {
+        var s = upright()
+        s.leftEye.y = 0.54   // head sinks toward the shoulders: 0.75 → 0.6 shoulder widths
+        s.rightEye.y = 0.54
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertEqual(v.issues.first, .slouching)
+        XCTAssertLessThan(v.score, 85)
+        XCTAssertFalse(v.isGood)
+    }
+
+    func testGentleIgnoresSmallSlouchStrictCatchesIt() {
+        var s = upright()
+        s.leftEye.y = 0.57   // 10% lower head
+        s.rightEye.y = 0.57
+        let m = PostureMetrics(sample: s)
+        XCTAssertFalse(PostureEvaluator.evaluate(m, baseline: baseline, sensitivity: .gentle).issues.contains(.slouching))
+        XCTAssertTrue(PostureEvaluator.evaluate(m, baseline: baseline, sensitivity: .strict).issues.contains(.slouching))
+    }
+
+    func testLeaningInIsCaught() {
+        var s = upright()
+        s.leftEye.x = 0.375   // eyes 25% further apart: face closer to the screen
+        s.rightEye.x = 0.625
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertTrue(v.issues.contains(.leaningIn))
+    }
+
+    func testTiltedHeadIsCaught() {
+        var s = upright()
+        s.rightEye.y = 0.6 + 0.2 * tan(16 * .pi / 180)
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertTrue(v.issues.contains(.headTilted))
+    }
+
+    func testUnevenShouldersAreCaught() {
+        var s = upright()
+        s.rightShoulder!.y = 0.3 + 0.4 * tan(12 * .pi / 180)
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertTrue(v.issues.contains(.shouldersUneven))
+    }
+
+    func testFaceOnlySlouchUsesEyeHeight() {
+        var s = upright()
+        s.leftShoulder = nil
+        s.rightShoulder = nil
+        s.leftEye.y = 0.5
+        s.rightEye.y = 0.5
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertEqual(v.issues.first, .slouching)
+    }
+
+    func testWorstIssueComesFirst() {
+        var s = upright()
+        s.leftEye = Point2(x: 0.35, y: 0.5)   // big slouch and leaning in
+        s.rightEye = Point2(x: 0.65, y: 0.5)
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertEqual(Set(v.issues), [.slouching, .leaningIn])
+        XCTAssertGreaterThanOrEqual(v.score, 0)
+    }
+
+    func testAdvice() {
+        XCTAssertEqual(PostureIssue.slouching.advice, "Sit up straight")
+        XCTAssertEqual(PostureIssue.leaningIn.advice, "Lean back from the screen")
+        XCTAssertEqual(PostureIssue.headTilted.advice, "Level your head")
+        XCTAssertEqual(PostureIssue.shouldersUneven.advice, "Even out your shoulders")
+    }
+
+    // MARK: Check timing
+
+    func testCheckDueAfterIntervalOfActiveTime() {
+        var clock = PostureCheckClock()
+        var due: [Int] = []
+        for i in 1...700 where clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true) { due.append(i) }
+        XCTAssertEqual(due, [300, 600])
+    }
+
+    func testCheckWaitsWhileNotAllowed() {
+        var clock = PostureCheckClock()
+        for _ in 0..<400 { XCTAssertFalse(clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: false)) }
+        XCTAssertTrue(clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true))
+    }
+
+    func testCheckClockReset() {
+        var clock = PostureCheckClock()
+        for _ in 0..<290 { _ = clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true) }
+        clock.reset()
+        for _ in 0..<290 { XCTAssertFalse(clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true)) }
+    }
+
+    // MARK: Storage
+
+    func testSettingsDefaultsAndDecoding() throws {
+        let s = PauseSettings()
+        XCTAssertFalse(s.postureCoachEnabled)
+        XCTAssertEqual(s.postureCheckMinutes, 5)
+        XCTAssertEqual(s.postureSensitivity, .normal)
+        XCTAssertNil(s.postureBaseline)
+        var changed = s
+        changed.postureBaseline = baseline
+        let back = try JSONDecoder().decode(PauseSettings.self, from: JSONEncoder().encode(changed))
+        XCTAssertEqual(back.postureBaseline, baseline)
+    }
+
+    func testOldStatsFilesStillLoad() throws {
+        let json = #"{"days":{"2026-12-03":{"day":"2026-12-03","screenTime":60,"breaksTaken":1,"naturalBreaks":0,"breaksSkipped":0,"snoozes":0,"overruns":[],"longestStretch":60}}}"#
+        let store = try JSONDecoder().decode(StatsStore.self, from: Data(json.utf8))
+        XCTAssertEqual(store.day("2026-12-03").breaksTaken, 1)
+        XCTAssertEqual(store.day("2026-12-03").postureChecks, 0)
+        XCTAssertEqual(store.day("2026-12-03").postureGood, 0)
+    }
+}
