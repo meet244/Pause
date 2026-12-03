@@ -19,13 +19,17 @@ public struct PostureSample: Equatable, Sendable {
     public var rightShoulder: Point2?
     /// Frame width / height, so angles are measured on the real picture, not the squashed 0…1 square.
     public var aspect: Double
+    /// The camera's horizontal view angle in degrees, needed to turn eye spacing into centimetres.
+    public var horizontalFOV: Double?
 
-    public init(leftEye: Point2, rightEye: Point2, leftShoulder: Point2?, rightShoulder: Point2?, aspect: Double) {
+    public init(leftEye: Point2, rightEye: Point2, leftShoulder: Point2?, rightShoulder: Point2?, aspect: Double,
+                horizontalFOV: Double? = nil) {
         self.leftEye = leftEye
         self.rightEye = rightEye
         self.leftShoulder = leftShoulder
         self.rightShoulder = rightShoulder
         self.aspect = aspect
+        self.horizontalFOV = horizontalFOV
     }
 }
 
@@ -41,13 +45,20 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
     public var headHeight: Double?
     /// Angle of the line through both shoulders, in degrees.
     public var shoulderTilt: Double?
+    /// Estimated distance from the camera (≈ the screen), in centimetres.
+    public var distanceCm: Double?
 
-    public init(eyeY: Double, faceSize: Double, headTilt: Double, headHeight: Double?, shoulderTilt: Double?) {
+    /// Average distance between a grown-up's pupils.
+    public static let averageEyeSpacingCm = 6.3
+
+    public init(eyeY: Double, faceSize: Double, headTilt: Double, headHeight: Double?, shoulderTilt: Double?,
+                distanceCm: Double? = nil) {
         self.eyeY = eyeY
         self.faceSize = faceSize
         self.headTilt = headTilt
         self.headHeight = headHeight
         self.shoulderTilt = shoulderTilt
+        self.distanceCm = distanceCm
     }
 
     public init(sample s: PostureSample) {
@@ -57,6 +68,14 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
         eyeY = eyeMid.y
         faceSize = hypot(eyeDX, eyeDY)
         headTilt = atan2(eyeDY, eyeDX) * 180 / .pi
+        // Pinhole camera: real eye spacing × focal length ÷ eye spacing in the picture.
+        // faceSize is in frame heights, so the focal length is in frame heights too.
+        if let fov = s.horizontalFOV, fov > 0, faceSize > 0 {
+            let focal = s.aspect / (2 * tan(fov / 2 * .pi / 180))
+            distanceCm = Self.averageEyeSpacingCm * focal / faceSize
+        } else {
+            distanceCm = nil
+        }
         if let l = s.leftShoulder, let r = s.rightShoulder {
             let dx = (r.x - l.x) * s.aspect, dy = r.y - l.y
             let width = hypot(dx, dy)
@@ -83,15 +102,17 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
                               faceSize: mid(list.map(\.faceSize)),
                               headTilt: mid(list.map(\.headTilt)),
                               headHeight: midOptional(list.map(\.headHeight)),
-                              shoulderTilt: midOptional(list.map(\.shoulderTilt)))
+                              shoulderTilt: midOptional(list.map(\.shoulderTilt)),
+                              distanceCm: midOptional(list.map(\.distanceCm)))
     }
 }
 
 public enum PostureIssue: String, Codable, CaseIterable, Sendable {
-    case slouching, leaningIn, headTilted, shouldersUneven
+    case tooClose, slouching, leaningIn, headTilted, shouldersUneven
 
     public var advice: String {
         switch self {
+        case .tooClose: return "Move back from the screen"
         case .slouching: return "Sit up straight"
         case .leaningIn: return "Lean back from the screen"
         case .headTilted: return "Level your head"
@@ -126,7 +147,18 @@ public struct PostureVerdict: Equatable, Sendable {
     public var score: Int
     /// Problems found, worst first.
     public var issues: [PostureIssue]
+    /// How far past its limit the worst problem is (1 = just over, 2 = twice as far).
+    public var severity: Double
+
+    public init(score: Int, issues: [PostureIssue], severity: Double) {
+        self.score = score
+        self.issues = issues
+        self.severity = severity
+    }
+
     public var isGood: Bool { issues.isEmpty }
+    /// Really bad (e.g. very close to the screen): worth the big correction panel.
+    public var isSevere: Bool { !issues.isEmpty && (severity >= 1.75 || score < 50) }
 }
 
 /// Compares a check against your calibrated "sitting well" posture.
@@ -138,8 +170,11 @@ public enum PostureEvaluator {
     static let headTiltDegrees = 12.0
     static let shoulderTiltDegrees = 8.0
 
+    /// Any distance under the minimum counts as at least this bad, so it always opens the big panel.
+    static let tooCloseFloor = 1.75
+
     public static func evaluate(_ m: PostureMetrics, baseline b: PostureMetrics,
-                                sensitivity: PostureSensitivity) -> PostureVerdict {
+                                sensitivity: PostureSensitivity, minDistanceCm: Double? = nil) -> PostureVerdict {
         let f = sensitivity.factor
         var slouch = max(0, b.eyeY - m.eyeY) / (eyeDrop * f)
         if let now = m.headHeight, let base = b.headHeight, base > 0 {
@@ -153,9 +188,13 @@ public enum PostureEvaluator {
         if let now = m.shoulderTilt, let base = b.shoulderTilt {
             ratios.append((.shouldersUneven, abs(now - base) / (shoulderTiltDegrees * f)))
         }
+        if let distance = m.distanceCm, let minimum = minDistanceCm, distance < minimum {
+            ratios.append((.tooClose, max(tooCloseFloor, 1 + (minimum - distance) / (minimum * 0.15))))
+        }
         let penalty = ratios.reduce(0) { $0 + min($1.1, 2) * 20 }
         let issues = ratios.filter { $0.1 >= 1 }.sorted { $0.1 > $1.1 }.map(\.0)
-        return PostureVerdict(score: max(0, Int((100 - penalty).rounded())), issues: issues)
+        return PostureVerdict(score: max(0, Int((100 - penalty).rounded())), issues: issues,
+                              severity: ratios.map(\.1).max() ?? 0)
     }
 }
 
@@ -175,4 +214,38 @@ public struct PostureCheckClock {
     }
 
     public mutating func reset() { accumulated = 0 }
+}
+
+/// Watches live verdicts while you fix a really bad posture.
+public struct PostureRecovery {
+    public enum State: Equatable, Sendable { case correcting, recovered, timedOut }
+
+    /// Good posture has to hold this long to count.
+    public static let holdGood: TimeInterval = 1.5
+    /// Stop watching after this long, fixed or not.
+    public static let giveUpAfter: TimeInterval = 90
+    static let goodScore = 75
+
+    private let started: Date
+    private var goodSince: Date?
+
+    public init(started: Date) {
+        self.started = started
+    }
+
+    public mutating func update(_ verdict: PostureVerdict, at now: Date) -> State {
+        if verdict.isGood, verdict.score >= Self.goodScore {
+            if goodSince == nil { goodSince = now }
+            if let since = goodSince, now.timeIntervalSince(since) >= Self.holdGood { return .recovered }
+        } else {
+            goodSince = nil
+        }
+        return now.timeIntervalSince(started) >= Self.giveUpAfter ? .timedOut : .correcting
+    }
+
+    /// 0…1 for the on-screen bar: 1 once posture is good.
+    public static func progress(of verdict: PostureVerdict) -> Double {
+        if verdict.isGood, verdict.score >= goodScore { return 1 }
+        return min(1, max(0, Double(verdict.score - 40) / 60))
+    }
 }

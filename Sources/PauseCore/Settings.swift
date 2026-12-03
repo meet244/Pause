@@ -92,6 +92,9 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     public var postureSensitivity: PostureSensitivity = .normal
     /// Your "sitting well" posture, captured by Calibrate.
     public var postureBaseline: PostureMetrics?
+    /// Camera checks also warn when you sit closer than this to the screen.
+    public var checkScreenDistance = true
+    public var minScreenDistanceCm = 50
     /// Testing aid: overrides the work interval in seconds.
     public var debugWorkSeconds: Int?
 
@@ -116,6 +119,7 @@ public struct PauseSettings: Codable, Equatable, Sendable {
         case pauseForScreenSharing, pauseForVideo, idleThresholdMinutes, countAwayAsBreak
         case hasCompletedOnboarding, debugWorkSeconds
         case postureCoachEnabled, postureCheckMinutes, postureSensitivity, postureBaseline
+        case checkScreenDistance, minScreenDistanceCm
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,5 +154,7 @@ public struct PauseSettings: Codable, Equatable, Sendable {
         postureCheckMinutes = value(.postureCheckMinutes, d.postureCheckMinutes)
         postureSensitivity = value(.postureSensitivity, d.postureSensitivity)
         postureBaseline = value(.postureBaseline, d.postureBaseline)
+        checkScreenDistance = value(.checkScreenDistance, d.checkScreenDistance)
+        minScreenDistanceCm = value(.minScreenDistanceCm, d.minScreenDistanceCm)
     }
 }

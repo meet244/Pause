@@ -165,4 +165,117 @@ final class PostureTests: XCTestCase {
         XCTAssertEqual(store.day("2026-12-03").postureChecks, 0)
         XCTAssertEqual(store.day("2026-12-03").postureGood, 0)
     }
+
+    // MARK: Really bad posture and recovery
+
+    func testVeryCloseToScreenIsSevere() {
+        var s = upright()
+        s.leftEye.x = 0.36    // eyes 40% further apart: face much closer
+        s.rightEye.x = 0.64
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertEqual(v.issues.first, .leaningIn)
+        XCTAssertTrue(v.isSevere)
+    }
+
+    func testMildSlouchIsNotSevere() {
+        var s = upright()
+        s.leftEye.y = 0.54
+        s.rightEye.y = 0.54
+        let v = PostureEvaluator.evaluate(PostureMetrics(sample: s), baseline: baseline, sensitivity: .normal)
+        XCTAssertFalse(v.isGood)
+        XCTAssertFalse(v.isSevere)
+    }
+
+    func testGoodPostureIsNeverSevere() {
+        XCTAssertFalse(PostureEvaluator.evaluate(baseline, baseline: baseline, sensitivity: .normal).isSevere)
+    }
+
+    private func verdict(good: Bool) -> PostureVerdict {
+        good ? PostureVerdict(score: 95, issues: [], severity: 0)
+             : PostureVerdict(score: 40, issues: [.leaningIn], severity: 2.2)
+    }
+
+    func testRecoveredAfterHoldingGoodPosture() {
+        var r = PostureRecovery(started: testBase)
+        XCTAssertEqual(r.update(verdict(good: false), at: testBase.addingTimeInterval(1)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(2)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(3.0)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(3.6)), .recovered)
+    }
+
+    func testSlippingBackRestartsTheHold() {
+        var r = PostureRecovery(started: testBase)
+        _ = r.update(verdict(good: true), at: testBase.addingTimeInterval(1))
+        _ = r.update(verdict(good: false), at: testBase.addingTimeInterval(2))
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(2.2)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(3.0)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: true), at: testBase.addingTimeInterval(3.8)), .recovered)
+    }
+
+    func testRecoveryGivesUpAfterNinetySeconds() {
+        var r = PostureRecovery(started: testBase)
+        XCTAssertEqual(r.update(verdict(good: false), at: testBase.addingTimeInterval(89)), .correcting)
+        XCTAssertEqual(r.update(verdict(good: false), at: testBase.addingTimeInterval(90)), .timedOut)
+    }
+
+    func testProgressTowardGoodPosture() {
+        XCTAssertEqual(PostureRecovery.progress(of: verdict(good: true)), 1, accuracy: 1e-9)
+        XCTAssertEqual(PostureRecovery.progress(of: PostureVerdict(score: 40, issues: [.leaningIn], severity: 2)), 0, accuracy: 1e-9)
+        XCTAssertEqual(PostureRecovery.progress(of: PostureVerdict(score: 70, issues: [.leaningIn], severity: 1.5)), 0.5, accuracy: 1e-9)
+    }
+
+    // MARK: Distance from the screen
+
+    /// Eyes `spacing` apart (share of frame width) on a 4:3 frame seen through a 70° camera.
+    private func atDistance(spacing: Double) -> PostureMetrics {
+        PostureMetrics(sample: PostureSample(
+            leftEye: Point2(x: 0.5 - spacing / 2, y: 0.6), rightEye: Point2(x: 0.5 + spacing / 2, y: 0.6),
+            leftShoulder: Point2(x: 0.3, y: 0.3), rightShoulder: Point2(x: 0.7, y: 0.3),
+            aspect: 4.0 / 3.0, horizontalFOV: 70))
+    }
+
+    func testDistanceFromEyeSpacing() {
+        // 6.3 cm eyes, 70° view: 0.09 of the frame width ≈ 50 cm away.
+        XCTAssertEqual(atDistance(spacing: 0.09).distanceCm!, 50.0, accuracy: 0.2)
+        XCTAssertEqual(atDistance(spacing: 0.045).distanceCm!, 100.0, accuracy: 0.4)
+    }
+
+    func testNoFieldOfViewMeansNoDistance() {
+        XCTAssertNil(baseline.distanceCm)
+    }
+
+    func testTooCloseIsSevere() {
+        let base = atDistance(spacing: 0.075)          // ~60 cm when calibrated
+        let close = atDistance(spacing: 0.1184)        // ~38 cm now
+        XCTAssertEqual(close.distanceCm!, 38, accuracy: 0.5)
+        let v = PostureEvaluator.evaluate(close, baseline: base, sensitivity: .normal, minDistanceCm: 50)
+        XCTAssertTrue(v.issues.contains(.tooClose))
+        XCTAssertTrue(v.isSevere)
+        XCTAssertEqual(PostureIssue.tooClose.advice, "Move back from the screen")
+    }
+
+    func testJustTooCloseStillCounts() {
+        let base = atDistance(spacing: 0.0918)         // ~49 cm, calibrated the same
+        let v = PostureEvaluator.evaluate(base, baseline: base, sensitivity: .normal, minDistanceCm: 50)
+        XCTAssertEqual(v.issues, [.tooClose])
+        XCTAssertTrue(v.isSevere)
+    }
+
+    func testFarEnoughIsFine() {
+        let base = atDistance(spacing: 0.075)          // ~60 cm
+        let v = PostureEvaluator.evaluate(base, baseline: base, sensitivity: .normal, minDistanceCm: 50)
+        XCTAssertTrue(v.isGood)
+    }
+
+    func testDistanceCheckOff() {
+        let close = atDistance(spacing: 0.1184)
+        let v = PostureEvaluator.evaluate(close, baseline: close, sensitivity: .normal, minDistanceCm: nil)
+        XCTAssertFalse(v.issues.contains(.tooClose))
+    }
+
+    func testDistanceSettingsDefaults() {
+        let s = PauseSettings()
+        XCTAssertTrue(s.checkScreenDistance)
+        XCTAssertEqual(s.minScreenDistanceCm, 50)
+    }
 }
