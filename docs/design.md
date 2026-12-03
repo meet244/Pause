@@ -271,3 +271,10 @@ built-in pose detector.
 - **Result:** bad posture shows the animated posture card with advice (Sit up straight / Lean back from
   the screen / Level your head / Even out your shoulders). Stats shows today's good-posture percentage.
 - While on, it replaces the timed posture nudge. Smart pause ignores Pause's own camera use.
+- **Distance:** every check also estimates distance from the screen from the space between the eyes
+  (6.3 cm average, 72° assumed camera view; macOS reports no field of view for this camera). Closer than
+  the minimum (default 50 cm, 40–70) always counts as really bad.
+- **Really bad posture or too close:** a panel grows out of the notch (~62% × 70% of the screen) with a live
+  mirror, pose dots, the advice, live distance and a progress bar. The camera stays on and re-checks every few
+  frames; once posture is good and distance is OK for 1.5 s it shows "That's better" and shrinks back into
+  the notch. "Later", a break starting, or 90 s also close it.
