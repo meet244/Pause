@@ -234,6 +234,12 @@ final class AppModel: ObservableObject {
 
     var postureCoachActive: Bool { settings.postureCoachEnabled && settings.postureBaseline != nil }
 
+    /// Minutes between checks right now (longer after checks that found nobody).
+    var postureIntervalNow: Int { postureClock.currentIntervalMinutes(base: settings.postureCheckMinutes) }
+
+    /// Active screen time left until the next check.
+    var postureSecondsUntilNext: Int { postureClock.secondsUntilNext(intervalMinutes: settings.postureCheckMinutes) }
+
     /// Turning the coach on asks for camera access first.
     func setPostureCoach(_ on: Bool) async {
         guard on else {
@@ -273,7 +279,12 @@ final class AppModel: ObservableObject {
         let minDistance = settings.checkScreenDistance ? Double(settings.minScreenDistanceCm) : nil
         guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity,
                                                 minDistance: minDistance)
-        else { return }
+        else {
+            // Nobody in front of the camera: wait twice as long before the next check.
+            if posture.lastFoundNobody { postureClock.nobodySeen() }
+            return
+        }
+        postureClock.personSeen()
         stats.modify(on: Date()) {
             $0.postureChecks += 1
             if verdict.isGood { $0.postureGood += 1 }

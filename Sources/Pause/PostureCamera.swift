@@ -207,6 +207,8 @@ final class PostureCoach: ObservableObject {
     @Published private(set) var lastDistance: Double?
     /// A short problem to show in Settings (camera off, nobody in view…).
     @Published var problem: String?
+    /// The last check or calibration found nobody in front of the camera.
+    private(set) var lastFoundNobody = false
 
     // Correction panel state.
     @Published private(set) var liveVerdict: PostureVerdict?
@@ -225,6 +227,10 @@ final class PostureCoach: ObservableObject {
     private var recent: [PostureMetrics] = []
     private var correctionID = 0
     private var lastCameraNotice = Date.distantPast
+    /// When you were last seen during a live correction.
+    private var lastSeen = Date()
+    /// Nobody in view this long during a correction: you've left, so close it.
+    static let goneAfter: TimeInterval = 8
 
     init() {
         camera.onStart = { [weak self] session in
@@ -292,6 +298,7 @@ final class PostureCoach: ObservableObject {
         result = nil
         liveSample = nil
         if showPreview { preview.show(coach: self) }
+        lastFoundNobody = false
         do {
             let metrics = try await camera.measure(warmUp: warmUp)
             problem = nil
@@ -301,6 +308,7 @@ final class PostureCoach: ObservableObject {
         } catch PostureCameraError.noCamera {
             problem = "No camera found."
         } catch PostureCameraError.nobodyFound {
+            lastFoundNobody = true
             problem = "Couldn't see your eyes and shoulders. Sit in front of the camera with some light on your face."
         } catch {
             problem = nil
@@ -323,6 +331,7 @@ final class PostureCoach: ObservableObject {
         correctionDone = false
         recovery = PostureRecovery(started: Date())
         recent = []
+        lastSeen = Date()
         liveSample = nil
         correction.show(coach: self)
         noteCameraUse()
@@ -349,7 +358,12 @@ final class PostureCoach: ObservableObject {
                             sensitivity: PostureSensitivity, id: Int) {
         guard id == correctionID, activity == .correcting, !correctionDone else { return }
         noteCameraUse()
-        guard let metrics else { return }
+        guard let metrics else {
+            // Walked away? Don't keep the camera on for an empty chair.
+            if Date().timeIntervalSince(lastSeen) > Self.goneAfter { stopCorrection() }
+            return
+        }
+        lastSeen = Date()
         recent.append(metrics)
         if recent.count > 6 { recent.removeFirst() }
         guard let smoothed = PostureMetrics.median(recent) else { return }

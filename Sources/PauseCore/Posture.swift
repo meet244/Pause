@@ -204,22 +204,50 @@ public enum PostureEvaluator {
     }
 }
 
-/// Decides when the next camera check is due: every N minutes of active screen time.
+/// Decides when the next camera check is due: every N minutes of active screen time,
+/// waiting twice as long after each check that finds nobody in view (up to an hour).
 public struct PostureCheckClock {
+    public static let maxIntervalMinutes = 60
+
     private var accumulated: TimeInterval = 0
+    private var misses = 0
 
     public init() {}
+
+    /// The wait right now, in minutes, after any back-off.
+    public func currentIntervalMinutes(base: Int) -> Int {
+        let base = max(1, base)
+        var minutes = base
+        for _ in 0..<misses where minutes < Self.maxIntervalMinutes { minutes *= 2 }
+        return min(minutes, max(base, Self.maxIntervalMinutes))
+    }
 
     /// True when a check should run now. Time keeps counting while checks aren't allowed;
     /// the check then runs as soon as they are.
     public mutating func tick(activeSeconds: TimeInterval, intervalMinutes: Int, allowed: Bool) -> Bool {
         accumulated += max(0, activeSeconds)
-        guard allowed, accumulated >= TimeInterval(max(1, intervalMinutes) * 60) else { return false }
+        guard allowed, accumulated >= TimeInterval(currentIntervalMinutes(base: intervalMinutes) * 60) else {
+            return false
+        }
         accumulated = 0
         return true
     }
 
-    public mutating func reset() { accumulated = 0 }
+    /// Active seconds left until the next check.
+    public func secondsUntilNext(intervalMinutes: Int) -> Int {
+        max(0, currentIntervalMinutes(base: intervalMinutes) * 60 - Int(accumulated))
+    }
+
+    /// The last check found nobody: wait longer next time.
+    public mutating func nobodySeen() { misses += 1 }
+
+    /// The last check saw you: back to the normal interval.
+    public mutating func personSeen() { misses = 0 }
+
+    public mutating func reset() {
+        accumulated = 0
+        misses = 0
+    }
 }
 
 /// Watches live verdicts while you fix a really bad posture.

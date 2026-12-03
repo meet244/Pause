@@ -308,4 +308,47 @@ final class PostureTests: XCTestCase {
         let four = shoulders(tilt: 4)
         XCTAssertTrue(PostureEvaluator.evaluate(four, baseline: four, sensitivity: .strict).issues.contains(.shouldersUneven))
     }
+
+    // MARK: Backing off when nobody is in view
+
+    /// Seconds of allowed active time until the next check comes due.
+    private func secondsUntilDue(_ clock: inout PostureCheckClock, interval: Int = 5) -> Int {
+        var n = 0
+        repeat { n += 1 } while !clock.tick(activeSeconds: 1, intervalMinutes: interval, allowed: true) && n < 10_000
+        return n
+    }
+
+    func testEachMissDoublesTheWait() {
+        var clock = PostureCheckClock()
+        XCTAssertEqual(secondsUntilDue(&clock), 300)
+        clock.nobodySeen()
+        XCTAssertEqual(secondsUntilDue(&clock), 600)
+        clock.nobodySeen()
+        XCTAssertEqual(secondsUntilDue(&clock), 1200)
+        clock.nobodySeen()
+        XCTAssertEqual(secondsUntilDue(&clock), 2400)
+    }
+
+    func testBackoffStopsAtAnHour() {
+        var clock = PostureCheckClock()
+        for _ in 0..<6 { clock.nobodySeen() }
+        XCTAssertEqual(secondsUntilDue(&clock), 3600)
+        XCTAssertEqual(clock.currentIntervalMinutes(base: 5), 60)
+    }
+
+    func testSeeingYouAgainResetsTheWait() {
+        var clock = PostureCheckClock()
+        clock.nobodySeen()
+        clock.nobodySeen()
+        clock.personSeen()
+        XCTAssertEqual(secondsUntilDue(&clock), 300)
+        XCTAssertEqual(clock.currentIntervalMinutes(base: 5), 5)
+    }
+
+    func testRemainingTimeUntilNextCheck() {
+        var clock = PostureCheckClock()
+        clock.nobodySeen()
+        for _ in 0..<120 { _ = clock.tick(activeSeconds: 1, intervalMinutes: 5, allowed: true) }
+        XCTAssertEqual(clock.secondsUntilNext(intervalMinutes: 5), 480)
+    }
 }
