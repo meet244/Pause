@@ -10,11 +10,16 @@ final class NudgePillController {
     private var hideWork: DispatchWorkItem?
 
     func show(symbol: String, text: String, color: Color = Theme.violet) {
+        present(NudgeView(symbol: symbol, text: text, color: color), for: Self.visibleFor)
+    }
+
+    /// Slides any small view in at the top centre, then fades it out after `duration`.
+    private func present<Content: View>(_ content: Content, for duration: TimeInterval) {
         hideWork?.cancel()
         panel?.orderOut(nil)
 
         let panel = FloatingPanel(level: .statusBar)
-        let host = NSHostingView(rootView: NudgeView(symbol: symbol, text: text, color: color))
+        let host = NSHostingView(rootView: content)
         host.frame.size = host.fittingSize
         panel.contentView = host
         panel.placeTopCenter(gap: 10)
@@ -36,10 +41,14 @@ final class NudgePillController {
             if self?.panel === panel { self?.panel = nil }
         }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.visibleFor, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
     func show(_ kind: NudgeKind) {
+        if kind == .blink {
+            present(BlinkEyesView(), for: BlinkEyesView.duration)
+            return
+        }
         let nudge = Messages.nudge(kind)
         let color: Color = kind == .blink ? Theme.violet : kind == .posture ? Theme.mint : Theme.sky
         show(symbol: nudge.symbol, text: nudge.text, color: color)
@@ -77,5 +86,72 @@ private struct NudgeView: View {
         .overlay(Capsule().strokeBorder(Theme.stroke))
         .environment(\.colorScheme, .dark)
         .onAppear { pulse = true }
+    }
+}
+
+/// Blink nudge: two eyes pop in and blink a few times, with a short line underneath.
+struct BlinkEyesView: View {
+    static let duration: TimeInterval = 4.4
+
+    @State private var shown = false
+    /// 1 = open, near 0 = closed.
+    @State private var lid: CGFloat = 1
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 20) {
+                eye
+                eye
+            }
+            .frame(height: 34)
+            .background(
+                RadialGradient(colors: [Theme.violet.opacity(0.45), Theme.pink.opacity(0.15), .clear],
+                               center: .center, startRadius: 0, endRadius: 60)
+                    .frame(width: 140, height: 90)
+            )
+            Text("Blink slowly")
+                .font(Theme.rounded(14, .semibold))
+                .foregroundStyle(Theme.text.opacity(0.9))
+        }
+        .padding(.horizontal, 34)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+        .background(VisualEffect(material: .hudWindow))
+        .background(Color.black.opacity(0.2))
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.stroke))
+        .scaleEffect(shown ? 1 : 0.7)
+        .opacity(shown ? 1 : 0)
+        .environment(\.colorScheme, .dark)
+        .task { await play() }
+    }
+
+    private var eye: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [.white, .white.opacity(0.82)], startPoint: .top, endPoint: .bottom))
+            .frame(width: 18, height: 32)
+            .scaleEffect(x: 1, y: lid, anchor: .center)
+            .shadow(color: .white.opacity(0.4), radius: 6)
+    }
+
+    private func play() async {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.68)) { shown = true }
+        await pause(0.8)
+        await blink()
+        await pause(0.7)
+        await blink()
+        await pause(0.18)
+        await blink()
+    }
+
+    private func blink() async {
+        withAnimation(.easeIn(duration: 0.09)) { lid = 0.08 }
+        await pause(0.14)
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.6)) { lid = 1 }
+        await pause(0.22)
+    }
+
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 }
