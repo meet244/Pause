@@ -1,0 +1,220 @@
+import AppKit
+import Combine
+import PauseCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) var model: AppModel!
+    private var statusItem: StatusItemController!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model = AppModel()
+        statusItem = StatusItemController(model: model)
+        model.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.saveStats()
+    }
+}
+
+/// Owns the break scheduler and everything feeding it; the UI observes this.
+@MainActor
+final class AppModel: ObservableObject {
+    static let settingsKey = "settings"
+    static let statsURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Pause/stats.json")
+
+    @Published var settings: PauseSettings {
+        didSet { settingsChanged(from: oldValue) }
+    }
+    @Published private(set) var status: SchedulerStatus
+    @Published private(set) var stats: StatsStore
+    @Published private(set) var currentStretch: TimeInterval = 0
+    @Published private(set) var snoozesLeftToday: Int?
+    @Published private(set) var canSnooze = true
+    @Published private(set) var now = Date()
+
+    /// UI hooks, set by the window controllers.
+    var onEvents: (([SchedulerEvent]) -> Void)?
+    var onNudge: ((NudgeKind) -> Void)?
+    var onWelcomeBack: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+
+    private var scheduler: BreakScheduler
+    private var nudges = NudgeScheduler()
+    private let idle = IdleMonitor()
+    private let smart = SmartPauseMonitor()
+    private var timer: Timer?
+    private var lastSave = Date()
+
+    init() {
+        var loaded = PauseSettings()
+        if let data = UserDefaults.standard.data(forKey: Self.settingsKey),
+           let decoded = try? JSONDecoder().decode(PauseSettings.self, from: data) {
+            loaded = decoded
+        }
+        let debug = UserDefaults.standard.integer(forKey: "debugWorkSeconds")
+        if debug > 0 { loaded.debugWorkSeconds = debug }
+        settings = loaded
+        var store = StatsStore.load(from: Self.statsURL)
+        store.prune(keepingDays: 30, now: Date())
+        stats = store
+        scheduler = BreakScheduler(settings: loaded, now: Date())
+        status = scheduler.status
+        publish()
+    }
+
+    func start() {
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    // MARK: - Derived
+
+    var todayKey: String { StatsStore.key(for: now) }
+    var today: DayStats { stats.day(todayKey) }
+
+    func score(for key: String) -> ScreenScore {
+        let isToday = key == todayKey
+        return ScreenScore.compute(stats.day(key), currentStretch: isToday ? currentStretch : 0,
+                                   interval: settings.workInterval)
+    }
+
+    var isHardcore: Bool { settings.strictness == .hardcore }
+
+    // MARK: - Loop
+
+    private func tick() {
+        let now = Date()
+        let input = SchedulerInput(idleSeconds: idle.idleSeconds,
+                                   screenLocked: idle.lockedOrAsleep,
+                                   smartPause: smart.poll(settings: settings, now: now))
+        let events = scheduler.tick(now: now, input: input)
+        let active = scheduler.lastTickActiveSeconds
+        if active != 0 {
+            stats.modify(on: now) { $0.screenTime = max(0, $0.screenTime + active) }
+        }
+        if let kind = nudges.tick(activeSeconds: active, settings: settings, allowed: scheduler.nudgesAllowed) {
+            showNudge(kind)
+        }
+        process(events, now: now)
+        if now.timeIntervalSince(lastSave) >= 60 { saveStats() }
+    }
+
+    private func process(_ events: [SchedulerEvent], now: Date = Date()) {
+        for event in events {
+            switch event {
+            case .breakStarted:
+                playSound(Sounds.breakStart)
+            case .breakCountdownFinished:
+                playSound(Sounds.breakEnd)
+            case let .breakEnded(_, reason, stretch):
+                stats.modify(on: now) {
+                    if reason == .completed { $0.breaksTaken += 1 } else { $0.breaksSkipped += 1 }
+                    $0.recordStretch(stretch, interval: settings.workInterval)
+                }
+                nudges.resetAll()
+                if reason == .completed, !settings.keepBreakUntilBack { playSound(Sounds.breakEnd) }
+            case .snoozed:
+                stats.modify(on: now) { $0.snoozes += 1 }
+            case let .returned(natural, _, stretch):
+                if natural {
+                    stats.modify(on: now) {
+                        $0.naturalBreaks += 1
+                        $0.recordStretch(stretch, interval: settings.workInterval)
+                    }
+                    nudges.resetAll()
+                    onWelcomeBack?()
+                }
+            case .newDay:
+                stats.prune(keepingDays: 30, now: now)
+            default:
+                break
+            }
+        }
+        publish(now: now)
+        if !events.isEmpty { onEvents?(events) }
+    }
+
+    private func publish(now: Date = Date()) {
+        self.now = now
+        status = scheduler.status
+        currentStretch = scheduler.currentStretch
+        snoozesLeftToday = scheduler.snoozesLeftToday
+        canSnooze = scheduler.canSnooze
+    }
+
+    // MARK: - Actions
+
+    func startBreakNow() { process(scheduler.startBreakNow(now: Date())) }
+
+    @discardableResult
+    func snooze(minutes: Int) -> SnoozeResult {
+        let (result, events) = scheduler.snooze(by: TimeInterval(minutes * 60), now: Date())
+        process(events)
+        return result
+    }
+
+    func skipBreak() { process(scheduler.skipBreak(now: Date())) }
+    func emergencyExit() { process(scheduler.emergencyExit(now: Date())) }
+    func finishBreak() { process(scheduler.finishBreak(now: Date())) }
+
+    func pause(for duration: TimeInterval?) {
+        let now = Date()
+        process(scheduler.pause(until: duration.map { now.addingTimeInterval($0) }, now: now))
+    }
+
+    func pauseUntilTomorrow() {
+        let cal = Calendar.current
+        let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: Date())!)
+        process(scheduler.pause(until: tomorrow, now: Date()))
+    }
+
+    func resume() { process(scheduler.resume(now: Date())) }
+
+    func previewNudge(_ kind: NudgeKind) { showNudge(kind) }
+
+    func openSettings() { onOpenSettings?() }
+
+    func resetToday() {
+        stats.days[todayKey] = nil
+        saveStats()
+        publish()
+    }
+
+    func saveStats() {
+        try? stats.save(to: Self.statsURL)
+        lastSave = Date()
+    }
+
+    // MARK: - Helpers
+
+    private func showNudge(_ kind: NudgeKind) {
+        playSound(Sounds.nudge)
+        onNudge?(kind)
+    }
+
+    private func playSound(_ name: String) {
+        if settings.soundsEnabled { Sounds.play(name, volume: settings.soundVolume) }
+    }
+
+    private func settingsChanged(from old: PauseSettings) {
+        guard settings != old else { return }
+        var persisted = settings
+        persisted.debugWorkSeconds = nil
+        if let data = try? JSONEncoder().encode(persisted) {
+            UserDefaults.standard.set(data, forKey: Self.settingsKey)
+        }
+        scheduler.settings = settings
+        smart.invalidate()
+        if settings.launchAtLogin != old.launchAtLogin {
+            try? LoginItem.set(settings.launchAtLogin)
+        }
+        publish()
+    }
+}

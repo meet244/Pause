@@ -1,0 +1,146 @@
+import AppKit
+import Combine
+import SwiftUI
+import PauseCore
+
+/// The menu bar item: eye icon + time left. Left click = popover, right click = menu.
+@MainActor
+final class StatusItemController: NSObject, NSPopoverDelegate {
+    private let model: AppModel
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let popover = NSPopover()
+    private var cancellables: Set<AnyCancellable> = []
+
+    init(model: AppModel) {
+        self.model = model
+        super.init()
+        if let button = item.button {
+            button.imagePosition = .imageLeading
+            button.target = self
+            button.action = #selector(clicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+        popover.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingController(rootView: PopoverView().environmentObject(model))
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
+
+        model.$status.combineLatest(model.$settings)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] status, settings in self?.render(status, showTime: settings.menuBarShowsTime) }
+            .store(in: &cancellables)
+    }
+
+    private func render(_ status: SchedulerStatus, showTime: Bool) {
+        guard let button = item.button else { return }
+        var symbol = "eye"
+        var title = ""
+        switch status {
+        case let .working(remaining, _, _):
+            title = Format.menuBar(remaining)
+        case let .smartPaused(_, remaining, waiting):
+            symbol = "eye.trianglebadge.exclamationmark"
+            title = waiting ? "Held" : Format.menuBar(remaining)
+        case .onBreak, .breakDone:
+            symbol = "eye.fill"
+            title = "Break"
+        case .paused, .away:
+            symbol = "eye.slash"
+        }
+        if NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil { symbol = "eye" }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Pause")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        image?.isTemplate = true
+        button.image = image
+        let text = showTime && !title.isEmpty ? " " + title : ""
+        button.attributedTitle = NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+            .baselineOffset: 0.5,
+        ])
+    }
+
+    @objc private func clicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu()
+        } else {
+            togglePopover()
+        }
+    }
+
+    func togglePopover() {
+        if popover.isShown {
+            popover.performClose(nil)
+        } else if let button = item.button {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    // MARK: - Right-click menu
+
+    private func showMenu() {
+        let menu = NSMenu()
+        let onBreak: Bool
+        let paused: Bool
+        switch model.status {
+        case .onBreak, .breakDone: onBreak = true; paused = false
+        case .paused: onBreak = false; paused = true
+        default: onBreak = false; paused = false
+        }
+        if !onBreak {
+            menu.addItem(action("Start break now") { $0.startBreakNow() })
+        }
+        if paused {
+            menu.addItem(action("Resume") { $0.resume() })
+        } else if !onBreak {
+            let pauseItem = NSMenuItem(title: "Pause breaks", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for (title, duration) in PauseOption.timed {
+                sub.addItem(action(title) { $0.pause(for: duration) })
+            }
+            sub.addItem(action("Until tomorrow") { $0.pauseUntilTomorrow() })
+            sub.addItem(action("Until I resume") { $0.pause(for: nil) })
+            pauseItem.submenu = sub
+            menu.addItem(pauseItem)
+        }
+        menu.addItem(.separator())
+        menu.addItem(action("Settings…") { $0.openSettings() })
+        let quit = NSMenuItem(title: "Quit Pause", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    private func action(_ title: String, _ run: @escaping (AppModel) -> Void) -> NSMenuItem {
+        let menuItem = ClosureMenuItem(title: title) { [weak self] in
+            guard let self else { return }
+            run(self.model)
+        }
+        return menuItem
+    }
+}
+
+/// Shared pause durations for the menu and popover.
+enum PauseOption {
+    static let timed: [(String, TimeInterval)] = [("30 minutes", 1800), ("1 hour", 3600), ("2 hours", 7200)]
+}
+
+/// NSMenuItem that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func fire() { handler() }
+}
