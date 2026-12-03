@@ -225,12 +225,6 @@ struct BreakView: View {
                 Text(isDone ? "Break complete" : title)
                     .font(.system(size: 54, weight: .semibold, design: .rounded))
                     .multilineTextAlignment(.center)
-                Text(isDone ? "Nicely done. Come back when you're ready." : subtitle)
-                    .font(Theme.rounded(20))
-                    .foregroundStyle(Theme.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 560)
-                    .padding(.top, 14)
                 ring
                     .padding(.top, 44)
                 controls
