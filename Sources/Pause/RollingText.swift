@@ -1,0 +1,50 @@
+import SwiftUI
+
+/// Text whose characters roll like an odometer when they change:
+/// the old digit slides down and out while the new one drops in from above.
+struct RollingText: View {
+    let text: String
+    let font: Font
+    var color: Color = Theme.text
+
+    var body: some View {
+        let chars = Array(text)
+        HStack(spacing: 0) {
+            // Identify slots from the right, so the seconds digit keeps its slot when "10:00" becomes "9:59".
+            ForEach(Array(chars.enumerated()), id: \.offset) { index, char in
+                RollingCharacter(char: char, font: font, color: color)
+                    .id(chars.count - index)
+            }
+        }
+        .fixedSize()
+    }
+}
+
+private struct RollingCharacter: View {
+    let char: Character
+    let font: Font
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Text(String(char))
+                .font(font)
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .id(char)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .top).combined(with: .opacity),
+                    removal: .move(edge: .bottom).combined(with: .opacity)))
+        }
+        .animation(.spring(response: 0.5, dampingFraction: 0.86), value: char)
+        .clipped()
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.12),
+                .init(color: .black, location: 0.88),
+                .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        )
+    }
+}

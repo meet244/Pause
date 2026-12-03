@@ -270,23 +270,27 @@ struct BreakView: View {
         let progress = isDone ? 1 : max(0, min(1, (total - remaining) / total))
         return ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 10)
+                .stroke(Color.white.opacity(0.12), lineWidth: 14)
             Circle()
                 .trim(from: 0, to: progress)
                 .stroke(AngularGradient(colors: [Theme.gold, Theme.pink, Theme.violet, Theme.gold], center: .center),
-                        style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        style: StrokeStyle(lineWidth: 14, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 1), value: progress)
             VStack(spacing: 4) {
-                Text(isDone ? "Done" : Format.clock(remaining))
-                    .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
-                    .contentTransition(.numericText(countsDown: true))
+                if isDone {
+                    Text("Done")
+                        .font(.system(size: 96, weight: .semibold, design: .rounded))
+                } else {
+                    RollingText(text: Format.clock(remaining),
+                                font: .system(size: 96, weight: .semibold, design: .rounded))
+                }
                 Text(kind == .long ? "long break" : "short break")
-                    .font(Theme.rounded(14))
+                    .font(Theme.rounded(18))
                     .foregroundStyle(Theme.tertiary)
             }
         }
-        .frame(width: 230, height: 230)
+        .frame(width: 380, height: 380)
     }
 
     @ViewBuilder private var controls: some View {

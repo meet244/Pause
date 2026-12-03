@@ -73,7 +73,7 @@ final class WarningPanelController {
 
     private func show() {
         let panel = FloatingPanel(level: .statusBar)
-        let host = NSHostingView(rootView: WarningView(line: Messages.warningLine()).environmentObject(model))
+        let host = NSHostingView(rootView: WarningView().environmentObject(model))
         host.frame.size = host.fittingSize
         panel.contentView = host
         panel.placeTopCenter()
@@ -88,9 +88,9 @@ final class WarningPanelController {
     }
 }
 
+/// Just the countdown and the buttons, in one capsule.
 struct WarningView: View {
     @EnvironmentObject var model: AppModel
-    let line: String
 
     private var remaining: TimeInterval {
         if case let .working(remaining, _, _) = model.status { return remaining }
@@ -98,43 +98,29 @@ struct WarningView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                AppGlyph(size: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Format.clock(remaining))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                        .contentTransition(.numericText(countsDown: true))
-                    Text(line)
-                        .font(Theme.rounded(14))
-                        .foregroundStyle(Theme.secondary)
+        HStack(spacing: 8) {
+            RollingText(text: Format.clock(remaining),
+                        font: .system(size: 24, weight: .semibold, design: .rounded))
+                .padding(.trailing, 8)
+            Button("Start break now") { model.startBreakNow() }
+                .buttonStyle(PillButtonStyle(prominent: true, height: 34))
+            if !model.isHardcore {
+                ForEach([1, 5, 15], id: \.self) { minutes in
+                    Button("+\(minutes)m") { model.snooze(minutes: minutes) }
+                        .buttonStyle(PillButtonStyle(height: 34))
+                        .disabled(!model.canSnooze)
                 }
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 8) {
-                Button("Start break now") { model.startBreakNow() }
-                    .buttonStyle(PillButtonStyle(prominent: true, height: 34))
-                if !model.isHardcore {
-                    ForEach([1, 5, 15], id: \.self) { minutes in
-                        Button("+\(minutes)m") { model.snooze(minutes: minutes) }
-                            .buttonStyle(PillButtonStyle(height: 34))
-                            .disabled(!model.canSnooze)
-                    }
-                }
-            }
-            if !model.isHardcore, !model.canSnooze {
-                Text("No snoozes left")
-                    .font(Theme.rounded(12))
-                    .foregroundStyle(Theme.tertiary)
             }
         }
-        .padding(18)
-        .frame(width: 420, alignment: .leading)
+        .padding(.leading, 22)
+        .padding(.trailing, 11)
+        .padding(.vertical, 11)
+        .fixedSize()
         .foregroundStyle(Theme.text)
         .background(VisualEffect(material: .hudWindow))
         .background(Color.black.opacity(0.25))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.stroke))
+        .clipShape(Capsule())
+        .overlay(Capsule().strokeBorder(Theme.stroke))
         .environment(\.colorScheme, .dark)
     }
 }

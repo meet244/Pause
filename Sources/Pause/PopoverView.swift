@@ -225,10 +225,8 @@ private struct HeroBlock: View {
                 .font(Theme.rounded(15, .medium))
                 .foregroundStyle(Theme.secondary)
             if let clock {
-                Text(clock)
-                    .font(.system(size: 54, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(clockTint)
-                    .contentTransition(.numericText(countsDown: true))
+                RollingText(text: clock, font: .system(size: 54, weight: .semibold, design: .rounded),
+                            color: clockTint)
             }
             if let note {
                 Text(note)
@@ -433,9 +431,7 @@ struct ScoreGauge: View {
                     .foregroundStyle(LinearGradient(colors: [Theme.pink.opacity(0.8), Theme.pink], startPoint: .leading, endPoint: .trailing))
             }
             if let value = score.value {
-                Text("\(value)")
-                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                    .contentTransition(.numericText())
+                RollingText(text: "\(value)", font: .system(size: 44, weight: .bold, design: .rounded))
             } else {
                 Text("–")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
