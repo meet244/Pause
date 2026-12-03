@@ -2,9 +2,9 @@ import AppKit
 
 /// Plays built-in macOS sounds.
 enum Sounds {
-    static let breakStart = "Glass"
+    static let breakStart = "Blow"
     static let breakEnd = "Hero"
-    static let nudge = "Tink"
+    static let nudge = "Pop"
 
     private static var playing: [NSSound] = []
 
