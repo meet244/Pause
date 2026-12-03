@@ -47,6 +47,8 @@ final class BreakOverlayController {
     private var hideHintWork: DispatchWorkItem?
     /// The app you were using when the break started; it gets focus back afterwards.
     private var previousApp: NSRunningApplication?
+    /// The last stretch prompt shown, so the next break gets a different one.
+    private var lastTitle: String?
 
     init(model: AppModel) {
         self.model = model
@@ -76,7 +78,9 @@ final class BreakOverlayController {
     }
 
     private func show(_ kind: BreakKind) {
-        current = (kind, Messages.breakTitle(kind), Messages.breakSubtitle(kind), Date())
+        let title = Messages.breakTitle(kind, excluding: lastTitle)
+        lastTitle = title
+        current = (kind, title, Messages.breakSubtitle(kind), Date())
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == getpid() ? nil : front
         buildWindows(fade: true)

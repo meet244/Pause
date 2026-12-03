@@ -2,18 +2,24 @@ import Foundation
 
 /// All rotating copy shown to the user. Written for Pause.
 public enum Messages {
+    /// Quick seated moves for a 20-second break. Each names a part that stiffens from sitting.
     public static let shortTitles = [
-        "Look far away",
-        "Give your eyes a rest",
-        "Find the horizon",
-        "Soften your gaze",
-        "Let your eyes wander",
-        "Look out the window",
-        "Eyes off the screen",
-        "A little pause",
-        "Gaze into the distance",
-        "Rest those eyes",
-        "Unfocus for a moment",
+        "Roll your shoulders back slowly",
+        "Ear to shoulder, then switch sides",
+        "Shrug up, hold, and let go",
+        "Squeeze your shoulder blades together",
+        "Turn your neck left, then right",
+        "Tuck your chin, lengthen your neck",
+        "Reach both arms high, stretch your spine",
+        "Twist your upper back to each side",
+        "Round your back, then sit tall",
+        "Open your chest, hands behind you",
+        "Circle your wrists both ways",
+        "Spread your fingers, stretch your wrists",
+        "Straighten one leg, then the other",
+        "Circle your ankles, point your toes",
+        "Sit tall and stack your spine",
+        "Lean forward, stretch your lower back",
     ]
 
     public static let shortSubtitles = [
@@ -24,13 +30,18 @@ public enum Messages {
         "Look past the screen, as far as the room allows.",
     ]
 
+    /// Stand-up stretches for a long break.
     public static let longTitles = [
-        "Stand up and stretch",
-        "Take a proper break",
-        "Walk it off",
-        "Step away for a bit",
-        "Move your body",
-        "Refill and reset",
+        "Stand up and reach for your toes",
+        "Lunge on each side to open your hips",
+        "Hands on hips, lean back to stretch your spine",
+        "Do ten slow squats for your legs",
+        "Heel forward, lean in to stretch your hamstrings",
+        "Round and arch your back, slowly, five times",
+        "Walk around and roll your shoulders",
+        "Cross your ankle over your knee to stretch your hips",
+        "Stand tall, reach up, and side-bend each way",
+        "Stretch your calves against a wall",
     ]
 
     public static let longSubtitles = [
@@ -51,7 +62,13 @@ public enum Messages {
     public static let welcomeBack = "Welcome back. Fresh start."
 
     public static func breakTitle(_ kind: BreakKind) -> String {
-        (kind == .long ? longTitles : shortTitles).randomElement()!
+        breakTitle(kind, excluding: nil)
+    }
+
+    /// A random prompt for this kind of break, never the same as `previous`.
+    public static func breakTitle(_ kind: BreakKind, excluding previous: String?) -> String {
+        let pool = (kind == .long ? longTitles : shortTitles).filter { $0 != previous }
+        return pool.randomElement()!
     }
 
     public static func breakSubtitle(_ kind: BreakKind) -> String {

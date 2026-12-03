@@ -75,4 +75,21 @@ final class ScreenScoreTests: XCTestCase {
         let all = (Messages.shortTitles + Messages.longTitles + Messages.warningLines).joined(separator: " ")
         XCTAssertFalse(all.localizedCaseInsensitiveContains("LookAway"))
     }
+
+    func testBreakTitleNeverRepeatsThePreviousOne() {
+        var last: String?
+        for _ in 0..<200 {
+            let title = Messages.breakTitle(.short, excluding: last)
+            XCTAssertNotEqual(title, last)
+            last = title
+        }
+        XCTAssertTrue(Messages.shortTitles.contains(last!))
+    }
+
+    func testTitlesAreStretchPrompts() {
+        let all = (Messages.shortTitles + Messages.longTitles).joined(separator: " ").lowercased()
+        for part in ["neck", "shoulder", "back", "spine", "hip", "leg", "wrist", "ankle"] {
+            XCTAssertTrue(all.contains(part), "no prompt mentions \(part)")
+        }
+    }
 }
