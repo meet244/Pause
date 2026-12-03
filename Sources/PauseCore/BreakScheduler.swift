@@ -84,6 +84,16 @@ public struct BreakScheduler {
     private var breaksStarted = 0
     private var warningShown = false
     private var activeBreak: ActiveBreak?
+    private var isPaused = false
+    private var pausedUntil: Date?
+    private var awaySince: Date?
+    private var smartReason: SmartPauseReason?
+    private var breakWaiting = false
+
+    /// Seconds to wait after a smart pause ends before a held break's warning.
+    public static let smartPauseCooldown: TimeInterval = 30
+    /// A tick gap longer than this means the Mac was asleep.
+    public static let sleepGap: TimeInterval = 30
 
     public init(settings: PauseSettings, now: Date, calendar: Calendar = .current) {
         self.settings = settings
@@ -105,6 +115,11 @@ public struct BreakScheduler {
             let skipIn = settings.strictness.skipDelay.map { max(0, $0 - b.elapsed) }
             return .onBreak(b.kind, remaining: max(0, b.total - b.elapsed), total: b.total, skipIn: skipIn)
         }
+        if isPaused { return .paused(until: pausedUntil) }
+        if let since = awaySince { return .away(since: since) }
+        if let reason = smartReason {
+            return .smartPaused(reason, remaining: max(0, remaining), breakWaiting: breakWaiting)
+        }
         return .working(remaining: max(0, remaining), next: nextKind, warning: warningShown)
     }
 
@@ -122,10 +137,16 @@ public struct BreakScheduler {
     // MARK: - Tick
 
     public mutating func tick(now: Date, input: SchedulerInput) -> [SchedulerEvent] {
-        let dt = max(0, now.timeIntervalSince(lastTick))
+        var dt = max(0, now.timeIntervalSince(lastTick))
+        let previous = lastTick
         lastTick = now
         lastTickActiveSeconds = 0
         var events: [SchedulerEvent] = []
+
+        if !calendar.isDate(now, inSameDayAs: previous) {
+            snoozesUsedToday = 0
+            events.append(.newDay)
+        }
 
         if var b = activeBreak {
             guard !b.done else { return events }
@@ -143,9 +164,67 @@ public struct BreakScheduler {
             return events
         }
 
+        if isPaused {
+            if let until = pausedUntil, now >= until {
+                isPaused = false
+                pausedUntil = nil
+                events.append(.pauseEnded)
+            }
+            return events
+        }
+
+        // A long gap between ticks means the Mac slept: treat it as time away.
+        if dt > Self.sleepGap, awaySince == nil {
+            awaySince = previous
+            events += hideWarning()
+            events.append(.wentAway)
+            dt = 0
+        }
+
+        let idleNow = input.screenLocked || input.idleSeconds >= settings.idleThreshold
+        if awaySince == nil, idleNow {
+            let idleFor = input.screenLocked ? 0 : input.idleSeconds
+            awaySince = now.addingTimeInterval(-idleFor)
+            // Hand back the idle seconds already counted before the threshold.
+            let refund = min(max(0, idleFor - dt), currentStretch)
+            currentStretch -= refund
+            remaining = min(settings.workInterval, remaining + refund)
+            lastTickActiveSeconds = -refund
+            events += hideWarning()
+            events.append(.wentAway)
+            return events
+        }
+        if let since = awaySince {
+            if idleNow { return events }
+            events.append(returnFromAway(since: since, now: now))
+            return events
+        }
+
         remaining -= dt
         currentStretch += dt
         lastTickActiveSeconds = dt
+
+        if input.smartPause != smartReason {
+            if let reason = input.smartPause {
+                events += hideWarning()
+                smartReason = reason
+                events.append(.smartPauseStarted(reason))
+            } else {
+                smartReason = nil
+                events.append(.smartPauseEnded)
+                if breakWaiting || remaining <= 0 {
+                    breakWaiting = false
+                    remaining = Self.smartPauseCooldown + TimeInterval(settings.warningSeconds)
+                }
+            }
+        }
+        if smartReason != nil {
+            if remaining <= 0 {
+                remaining = 0
+                breakWaiting = true
+            }
+            return events
+        }
 
         if settings.warningSeconds > 0, !warningShown, remaining > 0,
            remaining <= TimeInterval(settings.warningSeconds) {
@@ -161,6 +240,10 @@ public struct BreakScheduler {
     public mutating func startBreakNow(now: Date) -> [SchedulerEvent] {
         guard activeBreak == nil else { return [] }
         lastTick = now
+        isPaused = false
+        pausedUntil = nil
+        awaySince = nil
+        breakWaiting = false
         return beginBreak()
     }
 
@@ -196,6 +279,24 @@ public struct BreakScheduler {
         return endBreak(.completed)
     }
 
+    /// Pauses everything until `until`, or until `resume` when nil.
+    public mutating func pause(until: Date?, now: Date) -> [SchedulerEvent] {
+        guard activeBreak == nil else { return [] }
+        isPaused = true
+        pausedUntil = until
+        awaySince = nil
+        lastTick = now
+        return hideWarning()
+    }
+
+    public mutating func resume(now: Date) -> [SchedulerEvent] {
+        guard isPaused else { return [] }
+        isPaused = false
+        pausedUntil = nil
+        lastTick = now
+        return [.pauseEnded]
+    }
+
     // MARK: - Internals
 
     private var snoozeBlocker: SnoozeResult? {
@@ -206,12 +307,29 @@ public struct BreakScheduler {
         return nil
     }
 
-    private mutating func beginBreak() -> [SchedulerEvent] {
-        var events: [SchedulerEvent] = []
-        if warningShown {
-            warningShown = false
-            events.append(.warningEnded)
+    private mutating func hideWarning() -> [SchedulerEvent] {
+        guard warningShown else { return [] }
+        warningShown = false
+        return [.warningEnded]
+    }
+
+    private mutating func returnFromAway(since: Date, now: Date) -> SchedulerEvent {
+        awaySince = nil
+        let awayFor = now.timeIntervalSince(since)
+        let stretch = currentStretch
+        let natural = settings.countAwayAsBreak && awayFor >= settings.shortBreak
+        if natural {
+            currentStretch = 0
+            remaining = settings.workInterval
+            snoozesUsedThisBreak = 0
+            breakWaiting = false
+            if awayFor >= settings.longBreak { breaksStarted = 0 }
         }
+        return .returned(naturalBreak: natural, awayFor: awayFor, stretch: stretch)
+    }
+
+    private mutating func beginBreak() -> [SchedulerEvent] {
+        var events = hideWarning()
         let kind = nextKind
         breaksStarted += 1
         let total = kind == .long ? settings.longBreak : settings.shortBreak
@@ -228,6 +346,7 @@ public struct BreakScheduler {
         remaining = settings.workInterval
         snoozesUsedThisBreak = 0
         warningShown = false
+        breakWaiting = false
         return [.breakEnded(b.kind, reason, stretch: stretch)]
     }
 }
