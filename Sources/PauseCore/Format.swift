@@ -17,6 +17,13 @@ public enum Format {
         return String(format: "%02d:%02d", m, s)
     }
 
+    /// Break screen countdown: just seconds under a minute ("17"), otherwise "4:32".
+    public static func breakClock(_ t: TimeInterval) -> String {
+        let total = Int(max(0, t).rounded(.up))
+        if total < 60 { return "\(total)" }
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     /// Words for rows: "26 mins", "1 min", "45 secs", "1h 10m".
     public static func friendly(_ t: TimeInterval) -> String {
         let total = Int(max(0, t).rounded())

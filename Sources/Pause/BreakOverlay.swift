@@ -23,6 +23,8 @@ final class BreakWindow: NSWindow {
 /// Shared state for the break windows (Esc-hold progress for Hardcore).
 final class OverlayState: ObservableObject {
     @Published var holdProgress: Double = 0
+    /// The Esc hint only shows for a few seconds after a key press or click.
+    @Published var hintVisible = false
 }
 
 /// Shows the blurred full-screen break on every display while a break is on.
@@ -42,6 +44,7 @@ final class BreakOverlayController {
     private var lastEscape: Date?
     private var holdTimer: Timer?
     private var holdStarted: Date?
+    private var hideHintWork: DispatchWorkItem?
 
     init(model: AppModel) {
         self.model = model
@@ -110,6 +113,8 @@ final class BreakOverlayController {
     private func hide() {
         current = nil
         stopHold()
+        hideHintWork?.cancel()
+        state.hintVisible = false
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -129,11 +134,27 @@ final class BreakOverlayController {
 
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard event.keyCode == 53 else { return event } // Esc
-            MainActor.assumeIsolated { self?.handleEscape(event) }
-            return nil
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                if event.type == .keyDown || event.type == .leftMouseDown { self?.revealHint() }
+                if event.keyCode == 53, event.type != .leftMouseDown { self?.handleEscape(event) } // Esc
+            }
+            // Swallow keys during a break (no beeps); let clicks through to the buttons.
+            return event.type == .leftMouseDown ? event : nil
         }
+    }
+
+    private func revealHint() {
+        state.hintVisible = true
+        hideHintWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.holdStarted == nil else { return }
+                self.state.hintVisible = false
+            }
+        }
+        hideHintWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
 
     private func handleEscape(_ event: NSEvent) {
@@ -180,6 +201,7 @@ final class BreakOverlayController {
         holdTimer = nil
         holdStarted = nil
         state.holdProgress = 0
+        if current != nil { revealHint() }
     }
 }
 
@@ -191,12 +213,6 @@ struct BreakView: View {
     let subtitle: String
     let started: Date
     @State private var mouseHolding = false
-
-    /// Hardcore only: after 10 s, offer the emergency exit (hold Esc, or hold this hint).
-    private var showsEmergencyHint: Bool {
-        if case .onBreak(_, _, _, nil) = model.status { return model.now.timeIntervalSince(started) >= 10 }
-        return false
-    }
 
     private var remaining: TimeInterval {
         if case let .onBreak(_, remaining, _, _) = model.status { return remaining }
@@ -222,107 +238,143 @@ struct BreakView: View {
                            center: .bottom, startRadius: 0, endRadius: 700)
 
             VStack(spacing: 0) {
+                Spacer(minLength: 40)
                 Text(isDone ? "Break complete" : title)
-                    .font(.system(size: 54, weight: .semibold, design: .rounded))
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.text.opacity(0.95))
                     .multilineTextAlignment(.center)
                 ring
-                    .padding(.top, 44)
+                    .padding(.top, 52)
+                Spacer(minLength: 40)
                 controls
-                    .frame(height: 60)
-                    .padding(.top, 36)
+                    .frame(height: 44)
+                hint
+                    .frame(height: 34)
+                    .padding(.top, 26)
+                    .padding(.bottom, 48)
             }
-            .padding(40)
-
-            VStack {
-                Spacer()
-                if showsEmergencyHint {
-                    Text(mouseHolding ? "Keep holding to exit…" : footer)
-                        .font(Theme.rounded(13))
-                        .foregroundStyle(mouseHolding ? Theme.text : Theme.tertiary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(mouseHolding ? Theme.fillStrong : Theme.fill))
-                        .contentShape(Capsule())
-                        .onLongPressGesture(minimumDuration: BreakOverlayController.holdToExit, maximumDistance: 40) {
-                            model.emergencyExit()
-                        } onPressingChanged: { mouseHolding = $0 }
-                        .padding(.bottom, 40)
-                } else {
-                    Text(footer)
-                        .font(Theme.rounded(13))
-                        .foregroundStyle(Theme.tertiary)
-                        .padding(.bottom, 44)
-                }
-            }
+            .padding(.horizontal, 40)
         }
         .ignoresSafeArea()
         .foregroundStyle(Theme.text)
         .environment(\.colorScheme, .dark)
     }
 
+    // MARK: Countdown
+
     private var ring: some View {
         let progress = isDone ? 1 : max(0, min(1, (total - remaining) / total))
+        let underMinute = remaining < 60
         return ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 14)
+                .stroke(Color.white.opacity(0.08), lineWidth: 8)
             Circle()
                 .trim(from: 0, to: progress)
                 .stroke(AngularGradient(colors: [Theme.gold, Theme.pink, Theme.violet, Theme.gold], center: .center),
-                        style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                        style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .shadow(color: Theme.pink.opacity(0.55), radius: 14)
                 .animation(.linear(duration: 1), value: progress)
-            VStack(spacing: 4) {
+            VStack(spacing: 0) {
                 if isDone {
                     Text("Done")
-                        .font(.system(size: 96, weight: .semibold, design: .rounded))
+                        .font(.system(size: 96, weight: .light, design: .rounded))
                 } else {
-                    RollingText(text: Format.clock(remaining),
-                                font: .system(size: 96, weight: .semibold, design: .rounded))
+                    RollingText(text: Format.breakClock(remaining),
+                                font: .system(size: underMinute ? 160 : 116, weight: .light, design: .rounded))
+                    Text(underMinute ? "seconds" : "minutes")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .tracking(3)
+                        .textCase(.uppercase)
+                        .foregroundStyle(Theme.tertiary)
+                        .padding(.top, -6)
                 }
-                Text(kind == .long ? "long break" : "short break")
-                    .font(Theme.rounded(18))
-                    .foregroundStyle(Theme.tertiary)
             }
         }
-        .frame(width: 380, height: 380)
+        .frame(width: 400, height: 400)
     }
+
+    // MARK: Buttons
 
     @ViewBuilder private var controls: some View {
         switch model.status {
         case .breakDone:
             Button("I'm back") { model.finishBreak() }
                 .buttonStyle(PillButtonStyle(prominent: true, height: 40))
-        case let .onBreak(_, _, _, skipIn):
-            if let skipIn {
-                Button(skipIn > 0 ? "Skip in \(Int(skipIn.rounded(.up)))s" : "Skip") { model.skipBreak() }
-                    .buttonStyle(PillButtonStyle(height: 40))
-                    .disabled(skipIn > 0)
-            } else if overlay.holdProgress > 0 {
-                VStack(spacing: 8) {
-                    Text("Keep holding Esc to exit")
-                        .font(Theme.rounded(14))
-                        .foregroundStyle(Theme.secondary)
-                    Capsule().fill(Color.white.opacity(0.15))
-                        .frame(width: 180, height: 6)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(Color.white).frame(width: 180 * overlay.holdProgress, height: 6)
-                        }
-                }
-            }
+        case let .onBreak(_, _, _, skipIn?):
+            Button(skipIn > 0 ? "Skip in \(Int(skipIn.rounded(.up)))s" : "Skip") { model.skipBreak() }
+                .buttonStyle(PillButtonStyle(prominent: true, height: 40))
+                .disabled(skipIn > 0)
         default:
             EmptyView()
         }
     }
 
-    private var footer: String {
-        switch model.status {
-        case .breakDone:
-            return "Press Esc or click I'm back"
-        case let .onBreak(_, _, _, skipIn):
-            if skipIn != nil { return "Press Esc twice to skip" }
-            return model.now.timeIntervalSince(started) >= 10 ? "Emergency? Hold Esc, or press and hold here, for 3 seconds" : ""
-        default:
-            return ""
+    // MARK: Esc hint (only after a key press or click)
+
+    @ViewBuilder private var hint: some View {
+        let visible = overlay.hintVisible || mouseHolding || overlay.holdProgress > 0
+        Group {
+            switch model.status {
+            case .breakDone:
+                hintLine("Press", key: "esc", "to finish")
+            case .onBreak(_, _, _, .some):
+                hintLine("Press", key: "esc", "twice to skip")
+            case .onBreak(_, _, _, nil):
+                emergencyHint
+            default:
+                EmptyView()
+            }
         }
+        .opacity(visible ? 1 : 0)
+        .animation(.easeOut(duration: 0.25), value: visible)
+    }
+
+    private func hintLine(_ before: String, key: String, _ after: String) -> some View {
+        HStack(spacing: 7) {
+            Text(before)
+            KeyCap(label: key)
+            Text(after)
+        }
+        .font(Theme.rounded(14))
+        .foregroundStyle(Theme.secondary)
+    }
+
+    /// Hardcore: hold Esc, or press and hold this line with the mouse, for 3 seconds.
+    private var emergencyHint: some View {
+        VStack(spacing: 8) {
+            if overlay.holdProgress > 0 || mouseHolding {
+                hintLine("Keep holding", key: overlay.holdProgress > 0 ? "esc" : "click", "to exit")
+            } else {
+                hintLine("Hold", key: "esc", "or press and hold here to exit")
+            }
+            if overlay.holdProgress > 0 {
+                Capsule().fill(Color.white.opacity(0.12))
+                    .frame(width: 160, height: 3)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Color.white).frame(width: 160 * overlay.holdProgress, height: 3)
+                    }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: BreakOverlayController.holdToExit, maximumDistance: 40) {
+            model.emergencyExit()
+        } onPressingChanged: { mouseHolding = $0 }
+    }
+}
+
+/// A highlighted key label, e.g. "esc".
+private struct KeyCap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.18)))
     }
 }

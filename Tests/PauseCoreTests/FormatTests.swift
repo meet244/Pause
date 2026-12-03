@@ -31,4 +31,12 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.compact(20), "20s")
         XCTAssertEqual(Format.compact(0), "0m")
     }
+
+    func testBreakClock() {
+        XCTAssertEqual(Format.breakClock(17), "17")
+        XCTAssertEqual(Format.breakClock(16.2), "17")
+        XCTAssertEqual(Format.breakClock(0), "0")
+        XCTAssertEqual(Format.breakClock(60), "1:00")
+        XCTAssertEqual(Format.breakClock(272), "4:32")
+    }
 }
