@@ -19,6 +19,6 @@
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSSupportsSuddenTermination</key><false/>
     <key>NSAppSleepDisabled</key><true/>
-    <key>NSCameraUsageDescription</key><string>Pause turns the camera on for about 2 seconds every few minutes to check your posture. Nothing is recorded or saved.</string>
+    <key>NSCameraUsageDescription</key><string>Pause turns the camera on for about 2 seconds every few minutes to check your posture. When your posture needs fixing, it stays on while it helps you (up to 90 seconds). Nothing is recorded or saved.</string>
 </dict>
 </plist>

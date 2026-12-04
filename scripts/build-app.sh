@@ -8,8 +8,12 @@ install=1
 if [ "${1:-}" = "--no-install" ]; then install=0; shift; fi
 
 scripts/test.sh
-swift build -c release 2>&1 | grep -E "error|warning: |Compiling|Build complete" | grep -v "^$" || true
-[ -x .build/release/Pause ] || { echo "release build failed"; exit 1; }
+# Fail loudly instead of packaging an older binary when the build breaks.
+if ! out=$(swift build -c release 2>&1); then
+  echo "$out" | grep -E "error" | head -20
+  echo "release build failed"; exit 1
+fi
+echo "$out" | grep -E "warning: |Build complete" || true
 
 APP=build/Pause.app
 rm -rf "$APP"
@@ -27,11 +31,13 @@ cp Resources/Sounds/*.wav "$APP/Contents/Resources/"
 # identity and macOS remembers permissions (camera). Falls back to ad-hoc signing.
 IDENTITY="Pause Local Signing"
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
-  codesign --force --sign "$IDENTITY" "$APP"
+  SIGN_AS="$IDENTITY"
 else
   echo "note: '$IDENTITY' certificate not found, signing ad-hoc (permissions reset on each build)"
-  codesign --force --sign - "$APP"
+  SIGN_AS="-"
 fi
+# Hardened runtime: other programs can't load code into Pause to borrow its camera permission.
+codesign --force --options runtime --entitlements Resources/Pause.entitlements --sign "$SIGN_AS" "$APP"
 echo "Built $APP"
 
 [ $install -eq 1 ] || exit 0
@@ -43,7 +49,13 @@ if [ -d "$DEST" ]; then
     echo "$DEST belongs to a different app ($existing); not replacing it."; exit 1
   fi
   osascript -e 'tell application id "local.pause.app" to quit' >/dev/null 2>&1 || true
-  pkill -f "$DEST/Contents/MacOS/Pause" || true
+  # Only the installed Pause itself, nothing that merely mentions the path.
+  pkill -f "^$DEST/Contents/MacOS/Pause( |\$)" || true
+  # Wait for it to exit: a new copy quits on launch while another one is still running.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "^$DEST/Contents/MacOS/Pause( |\$)" >/dev/null || break
+    sleep 0.5
+  done
   rm -rf "$DEST"
 fi
 cp -R "$APP" "$DEST"

@@ -18,6 +18,9 @@ struct RollingText: View {
             }
         }
         .fixedSize()
+        // VoiceOver reads the whole value ("4:32"), not one digit at a time.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 
@@ -25,6 +28,7 @@ private struct RollingCharacter: View {
     let char: Character
     let font: Font
     let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -33,11 +37,11 @@ private struct RollingCharacter: View {
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .id(char)
-                .transition(.asymmetric(
+                .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .move(edge: .top).combined(with: .opacity),
                     removal: .move(edge: .bottom).combined(with: .opacity)))
         }
-        .animation(.spring(response: 0.5, dampingFraction: 0.86), value: char)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.5, dampingFraction: 0.86), value: char)
         .clipped()
         .mask(
             LinearGradient(stops: [

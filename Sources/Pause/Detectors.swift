@@ -40,6 +40,11 @@ final class IdleMonitor {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
 
+    /// Seconds since the last key press.
+    var secondsSinceTyping: TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+    }
+
     var lockedOrAsleep: Bool { screenLocked || displaysAsleep }
 
     /// Whether the Mac slept (or woke) after `date`. A long timer gap without this is not sleep.
@@ -73,7 +78,56 @@ enum MeetingDetector {
         }
     }
 
+    /// System helpers that keep the microphone open without anyone being on a call ("Hey Siri", dictation…).
+    static let ignoredMicProcesses: Set<String> = [
+        "corespeechd", "assistantd", "Siri", "SiriNCService", "coreaudiod", "localspeechrecognition",
+        "DictationIM", "VoiceOver", "heard", "Pause",
+    ]
+
+    /// Whether an app is recording from a microphone. Asks per app (macOS 14.2+), so music playing
+    /// through a headset with a mic doesn't count; older macOS falls back to "any input device running".
     static func micInUse() -> Bool {
+        if #available(macOS 14.2, *) { return appIsRecording() }
+        return inputDeviceRunning()
+    }
+
+    @available(macOS 14.2, *)
+    private static func appIsRecording() -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == 0,
+              size > 0 else { return false }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size,
+                                         &processes) == 0 else { return false }
+        let own = getpid()
+        var name = [CChar](repeating: 0, count: 256)
+        return processes.contains { process in
+            var running: UInt32 = 0
+            var runningSize = UInt32(MemoryLayout<UInt32>.size)
+            var runningAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningInput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectGetPropertyData(process, &runningAddress, 0, nil, &runningSize, &running) == 0,
+                  running != 0 else { return false }
+            var pid: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            var pidAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyPID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectGetPropertyData(process, &pidAddress, 0, nil, &pidSize, &pid) == 0,
+                  pid > 0, pid != own else { return false }
+            guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return true }
+            return !ignoredMicProcesses.contains(String(cString: name))
+        }
+    }
+
+    private static func inputDeviceRunning() -> Bool {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,

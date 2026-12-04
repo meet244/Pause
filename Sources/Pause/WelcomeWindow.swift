@@ -7,6 +7,7 @@ import PauseCore
 final class WelcomeWindowController {
     private let model: AppModel
     private var window: NSWindow?
+    private var closeObserver: NSObjectProtocol?
 
     init(model: AppModel) {
         self.model = model
@@ -23,8 +24,9 @@ final class WelcomeWindowController {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.center()
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                               queue: .main) { [weak self] _ in
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                               object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.settings.hasCompletedOnboarding = true }
         }
         self.window = window
@@ -50,7 +52,7 @@ private struct WelcomeView: View {
             Text("Welcome to Pause")
                 .font(Theme.rounded(28, .bold))
                 .padding(.top, 18)
-            Text("Pause reminds you to look away from the screen,\nso your eyes get regular rest.")
+            Text("Regular, gentle reminders to rest your eyes.")
                 .font(Theme.rounded(15))
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
@@ -58,14 +60,9 @@ private struct WelcomeView: View {
                 .padding(.top, 8)
 
             VStack(spacing: 8) {
-                feature("eye", Theme.violet, "The 20-20-20 rule",
-                        "Every 20 minutes, look at something 20 feet away for 20 seconds.")
-                feature("menubar.rectangle", Theme.pink, "Lives in your menu bar",
-                        "See the time to your next break. Click for stats and controls.")
-                feature("video.fill", Theme.sky, "Stays out of your meetings",
-                        "Breaks wait while your camera is on or you share your screen.")
-                feature("heart.fill", Theme.mint, "Small nudges",
-                        "Gentle reminders to blink and sit up straight.")
+                feature("eye", Theme.violet, "Every 20 minutes", "Look 20 feet away for 20 seconds.")
+                feature("menubar.rectangle", Theme.pink, "In your menu bar", "Time to your next break, stats and controls.")
+                feature("video.fill", Theme.sky, "Out of your meetings", "Breaks wait during calls and screen sharing.")
             }
             .padding(.top, 24)
             .padding(.horizontal, 28)
@@ -75,7 +72,7 @@ private struct WelcomeView: View {
                 .font(Theme.rounded(14))
                 .padding(.top, 22)
 
-            Button("Start", action: start)
+            Button("Got it", action: start)
                 .buttonStyle(PillButtonStyle(prominent: true, height: 40))
                 .keyboardShortcut(.defaultAction)
                 .padding(.top, 18)
@@ -99,6 +96,6 @@ private struct WelcomeView: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
     }
 }

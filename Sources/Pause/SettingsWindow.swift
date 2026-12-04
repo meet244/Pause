@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import PauseCore
 
@@ -7,6 +8,7 @@ import PauseCore
 final class SettingsWindowController {
     private let model: AppModel
     private var window: NSWindow?
+    private var closeObserver: NSObjectProtocol?
 
     init(model: AppModel) {
         self.model = model
@@ -27,8 +29,9 @@ final class SettingsWindowController {
         window.setContentSize(NSSize(width: 720, height: 540))
         window.isReleasedWhenClosed = false
         window.center()
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                               queue: .main) { [weak self] _ in
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                               object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.window = nil }
         }
         self.window = window
@@ -196,7 +199,6 @@ private struct BreaksPane: View {
             }
             Section {
                 Toggle("Keep the break screen up until I press I'm back", isOn: $model.settings.keepBreakUntilBack)
-                Button("Start a break now") { model.startBreakNow() }
             }
         }
     }
@@ -209,7 +211,9 @@ private struct WellnessPane: View {
         Form {
             Section {
                 ForEach(NudgeKind.allCases, id: \.self) { kind in
-                    NudgeRow(kind: kind, setting: binding(for: kind)) { model.previewNudge(kind) }
+                    // With camera checks on, they replace the timed posture reminder.
+                    NudgeRow(kind: kind, setting: binding(for: kind),
+                             replacedByCamera: kind == .posture && model.postureCoachActive) { model.previewNudge(kind) }
                 }
             } header: {
                 Text("Small reminders")
@@ -230,6 +234,7 @@ private struct WellnessPane: View {
 private struct NudgeRow: View {
     let kind: NudgeKind
     @Binding var setting: NudgeSetting
+    var replacedByCamera = false
     let preview: () -> Void
 
     var body: some View {
@@ -238,17 +243,20 @@ private struct NudgeRow: View {
             IconTile(symbol: nudge.symbol, color: kind == .blink ? Theme.violet : kind == .posture ? Theme.mint : Theme.sky)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Messages.nudgeTitle(kind)).font(.body.weight(.medium))
-                Text(nudge.text).font(.callout).foregroundStyle(.secondary)
+                Text(replacedByCamera ? "Off while camera posture checks are on." : nudge.text)
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Picker("", selection: $setting.intervalMinutes) {
-                ForEach([5, 10, 15, 20, 30, 45, 60, 90], id: \.self) { Text("Every \($0) min").tag($0) }
+                ForEach([5, 10, 15, 20, 30, 45, 60, 90], id: \.self) { Text("every \($0) min").tag($0) }
             }
             .labelsHidden()
             .frame(width: 130)
-            .disabled(!setting.enabled)
+            .disabled(!setting.enabled || replacedByCamera)
             Button("Preview", action: preview)
             Toggle("", isOn: $setting.enabled).labelsHidden().toggleStyle(.switch)
+                .disabled(replacedByCamera)
+                .accessibilityLabel("\(Messages.nudgeTitle(kind)) reminder")
         }
         .padding(.vertical, 4)
     }
@@ -364,6 +372,7 @@ private struct PostureCoachSection: View {
                         set: { on in Task { await model.setPostureCoach(on) } }))
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .accessibilityLabel("Posture checks")
                 }
             }
             Picker("Sensitivity", selection: $model.settings.postureSensitivity) {
@@ -383,6 +392,11 @@ private struct PostureCoachSection: View {
                     .truncationMode(.tail)
                     .help(coach.problem ?? "")
                 Spacer(minLength: 8)
+                if cameraAccessOff {
+                    Button("Open Camera Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
+                    }
+                }
                 Button("Calibrate") { Task { await model.calibratePosture() } }
                     .disabled(coach.activity != .idle)
                 Button("Check now") { Task { await model.checkPosture() } }
@@ -391,6 +405,11 @@ private struct PostureCoachSection: View {
         } header: {
             Text("Posture coach")
         }
+    }
+
+    private var cameraAccessOff: Bool {
+        AVCaptureDevice.authorizationStatus(for: .video) == .denied
+            || AVCaptureDevice.authorizationStatus(for: .video) == .restricted
     }
 
     /// 0 = distance check off.
@@ -410,7 +429,10 @@ private struct PostureCoachSection: View {
         case .correcting: return "Fixing posture…"
         case .idle: break
         }
-        if coach.problem != nil, coach.lastVerdict == nil { return "Camera problem" }
+        if let problem = coach.problem, coach.lastVerdict == nil {
+            if cameraAccessOff { return "Camera access is off" }
+            return problem.hasPrefix("Couldn't see") ? "Couldn't see you" : "Camera problem"
+        }
         guard model.settings.postureBaseline != nil else { return "Not calibrated" }
         guard let verdict = coach.lastVerdict, let date = coach.lastCheck else { return "No checks yet" }
         let what = verdict.isGood ? "Good" : verdict.issues.first!.advice

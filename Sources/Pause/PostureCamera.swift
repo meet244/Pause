@@ -37,9 +37,16 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var session: AVCaptureSession?
     private var started = Date()
     private var warmUp = PostureCamera.warmUp
+    /// Whether frames during the warm-up are analysed too (only when someone is watching the preview).
+    private var analyseWarmUp = true
     private var frames = 0
     private var samples: [PostureMetrics] = []
     private var continuation: CheckedContinuation<PostureMetrics, Error>?
+    /// Bumped for every measurement, so an old measurement's time limit can't cut a new one short.
+    private var measurementID = 0
+    /// Vision requests, reused between frames.
+    private let bodyRequest = VNDetectHumanBodyPoseRequest()
+    private let faceRequest = VNDetectFaceLandmarksRequest()
     /// Set while in live mode: gets the metrics of every analysed frame (nil = nobody found).
     private var liveHandler: ((PostureMetrics?) -> Void)?
 
@@ -49,7 +56,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     /// Measures your posture from a ~2 second look through the camera (after `warmUp`).
-    func measure(warmUp: TimeInterval = PostureCamera.warmUp) async throws -> PostureMetrics {
+    func measure(warmUp: TimeInterval = PostureCamera.warmUp, preview: Bool = true) async throws -> PostureMetrics {
         guard Self.isAuthorized else { throw PostureCameraError.notAllowed }
         guard let device = Self.device else { throw PostureCameraError.noCamera }
 
@@ -66,19 +73,28 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 self.continuation = cont
                 self.samples = []
                 self.warmUp = warmUp
+                self.analyseWarmUp = preview
+                self.measurementID += 1
+                let id = self.measurementID
                 self.begin(session)
                 let limit = warmUp + Self.hardLimit - Self.warmUp
-                self.frameQueue.asyncAfter(deadline: .now() + limit) { self.finish() }
+                self.frameQueue.asyncAfter(deadline: .now() + limit) {
+                    if self.measurementID == id { self.finish() }
+                }
             }
         }
     }
 
     /// Keeps the camera on, reporting every few frames, until `stopLive()`.
-    func startLive(_ handler: @escaping (PostureMetrics?) -> Void) throws {
+    /// `failed` runs on the main thread if the camera couldn't start.
+    func startLive(_ handler: @escaping (PostureMetrics?) -> Void, failed: @escaping @Sendable () -> Void) throws {
         guard Self.isAuthorized else { throw PostureCameraError.notAllowed }
         guard let device = Self.device else { throw PostureCameraError.noCamera }
         frameQueue.async {
-            guard self.session == nil, let session = self.makeSession(device) else { return }
+            guard self.session == nil, let session = self.makeSession(device) else {
+                DispatchQueue.main.async(execute: failed)
+                return
+            }
             self.liveHandler = handler
             self.begin(session)
         }
@@ -97,9 +113,12 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         guard continuation != nil || liveHandler != nil else { return }
         let elapsed = Date().timeIntervalSince(started)
         frames += 1
-        // Every 3rd frame: find the points (shown live) and measure.
-        if frames % 3 == 1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
-            let sample = Self.sample(from: pixels)
+        // Live correction looks at every 6th frame (about 5 a second), a measurement at every 3rd.
+        let every = liveHandler != nil ? 6 : 3
+        // During a silent check, frames before the warm-up ends would be thrown away: don't analyse them.
+        let warming = liveHandler == nil && !analyseWarmUp && elapsed < warmUp
+        if !warming, frames % every == 1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            let sample = analyse(pixels)
             let onSample = self.onSample
             DispatchQueue.main.async { onSample?(sample) }
             let metrics = sample.map(PostureMetrics.init(sample:))
@@ -154,13 +173,31 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Eyes and shoulders from one frame: body pose first, face landmarks as a fallback for the eyes.
-    static func sample(from pixels: CVPixelBuffer) -> PostureSample? {
-        let aspect = Double(CVPixelBufferGetWidth(pixels)) / Double(max(1, CVPixelBufferGetHeight(pixels)))
-        let body = VNDetectHumanBodyPoseRequest()
-        let face = VNDetectFaceLandmarksRequest()
-        try? VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up).perform([body, face])
+    /// Eyes and shoulders from one frame: body pose first, face landmarks only when the eyes weren't found.
+    private func analyse(_ pixels: CVPixelBuffer) -> PostureSample? {
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
+        try? handler.perform([bodyRequest])
+        return Self.sample(body: bodyRequest, pixels: pixels) {
+            try? handler.perform([self.faceRequest])
+            return self.faceRequest
+        }
+    }
 
+    /// One-off version for the pose probe.
+    static func sample(from pixels: CVPixelBuffer) -> PostureSample? {
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
+        let body = VNDetectHumanBodyPoseRequest()
+        try? handler.perform([body])
+        return sample(body: body, pixels: pixels) {
+            let face = VNDetectFaceLandmarksRequest()
+            try? handler.perform([face])
+            return face
+        }
+    }
+
+    private static func sample(body: VNDetectHumanBodyPoseRequest, pixels: CVPixelBuffer,
+                               face findFace: () -> VNDetectFaceLandmarksRequest) -> PostureSample? {
+        let aspect = Double(CVPixelBufferGetWidth(pixels)) / Double(max(1, CVPixelBufferGetHeight(pixels)))
         var eyes: [Point2] = []
         var shoulders: [Point2] = []
         if let pose = body.results?.first, let points = try? pose.recognizedPoints(.all) {
@@ -171,7 +208,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             eyes = [point(.leftEye), point(.rightEye)].compactMap { $0 }
             shoulders = [point(.leftShoulder), point(.rightShoulder)].compactMap { $0 }
         }
-        if eyes.count < 2, let f = face.results?.first, let landmarks = f.landmarks,
+        if eyes.count < 2, let f = findFace().results?.first, let landmarks = f.landmarks,
            let l = landmarks.leftPupil?.normalizedPoints.first, let r = landmarks.rightPupil?.normalizedPoints.first {
             let box = f.boundingBox
             func toImage(_ p: CGPoint) -> Point2 {
@@ -219,6 +256,17 @@ final class PostureCoach: ObservableObject {
 
     /// Called whenever the camera is (still) on, so smart pause ignores our own camera use.
     var willUseCamera: (() -> Void)?
+    /// Asked before the big panel opens: false while a break, a warning, a call or a pause is on.
+    var mayInterrupt: (() -> Bool)?
+    /// "Later" was pressed on the panel.
+    var onLater: (() -> Void)?
+    /// When Pause last turned its own camera off (the camera light can lag behind for a moment).
+    private var cameraOffAt = Date.distantPast
+
+    /// True while Pause itself is using the camera, or just stopped using it.
+    var cameraRecentlyOurs: Bool {
+        activity != .idle || Date().timeIntervalSince(cameraOffAt) < 5
+    }
 
     private let camera = PostureCamera()
     private let preview = PosturePreviewController()
@@ -256,6 +304,7 @@ final class PostureCoach: ObservableObject {
 
     func check(baseline: PostureMetrics, sensitivity: PostureSensitivity,
                minDistance: Double?) async -> PostureVerdict? {
+        lastFoundNobody = false
         guard activity == .idle else { return nil }
         activity = .checking
         defer { if activity == .checking { activity = .idle } }
@@ -272,7 +321,7 @@ final class PostureCoach: ObservableObject {
         lastDistance = metrics.distanceCm
         session = nil
         liveSample = nil
-        if !verdict.isGood {
+        if !verdict.isGood, mayInterrupt?() ?? true {
             // Something's off: open the live panel and help fix it.
             activity = .idle
             startCorrection(baseline: baseline, sensitivity: sensitivity, minDistance: minDistance,
@@ -299,14 +348,15 @@ final class PostureCoach: ObservableObject {
         liveSample = nil
         if showPreview { preview.show(coach: self) }
         lastFoundNobody = false
+        defer { cameraOffAt = Date() }
         do {
-            let metrics = try await camera.measure(warmUp: warmUp)
+            let metrics = try await camera.measure(warmUp: warmUp, preview: showPreview)
             problem = nil
             return metrics
         } catch PostureCameraError.notAllowed {
             problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
         } catch PostureCameraError.noCamera {
-            problem = "No camera found."
+            problem = "Camera problem: no camera found, or another app is holding it."
         } catch PostureCameraError.nobodyFound {
             lastFoundNobody = true
             problem = "Couldn't see your eyes and shoulders. Sit in front of the camera with some light on your face."
@@ -336,11 +386,17 @@ final class PostureCoach: ObservableObject {
         correction.show(coach: self)
         noteCameraUse()
         do {
-            try camera.startLive { [weak self] metrics in
+            try camera.startLive({ [weak self] metrics in
                 MainActor.assumeIsolated {
                     self?.handleLive(metrics, baseline: baseline, sensitivity: sensitivity, id: id)
                 }
-            }
+            }, failed: { [weak self] in
+                // The camera wouldn't start: don't leave a black panel up.
+                MainActor.assumeIsolated {
+                    guard let self, self.correctionID == id else { return }
+                    self.stopCorrection()
+                }
+            })
         } catch {
             stopCorrection()
             return
@@ -381,6 +437,7 @@ final class PostureCoach: ObservableObject {
             lastCheck = Date()
             lastDistance = smoothed.distanceCm
             camera.stopLive()
+            cameraOffAt = Date()
             session = nil
             liveSample = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
@@ -396,11 +453,19 @@ final class PostureCoach: ObservableObject {
         }
     }
 
-    /// "Later", a break starting, or giving up: close the big panel and turn the camera off.
+    /// A break, a warning, a call, a pause or giving up: close the big panel and turn the camera off.
     func stopCorrection() {
         guard activity == .correcting else { return }
         camera.stopLive()
+        cameraOffAt = Date()
         closeCorrection()
+    }
+
+    /// "Later" (or Esc) on the panel.
+    func later() {
+        guard activity == .correcting, !correctionDone else { return }
+        stopCorrection()
+        onLater?()
     }
 
     private func closeCorrection() {

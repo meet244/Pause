@@ -6,7 +6,7 @@ import PauseCore
 struct PopoverView: View {
     @EnvironmentObject var model: AppModel
     /// `-popoverTab stats` opens on Stats (testing aid).
-    @State private var tab: Tab = UserDefaults.standard.string(forKey: "popoverTab") == "stats" ? .stats : .now
+    @State private var tab: Tab = LaunchArgs.string("popoverTab") == "stats" ? .stats : .now
 
     enum Tab { case now, stats }
 
@@ -51,6 +51,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .help("Settings")
+            .accessibilityLabel("Settings")
         }
         .padding(.bottom, 14)
     }
@@ -68,6 +69,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .help("Pause breaks")
+            .accessibilityLabel("Pause breaks")
         default:
             Color.clear.frame(width: 28, height: 28)
         }
@@ -84,6 +86,7 @@ struct PopoverView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(tab == value ? .isSelected : [])
     }
 }
 
@@ -119,7 +122,7 @@ struct NowView: View {
         case let .smartPaused(reason, remaining, waiting):
             HeroBlock(symbol: reason.symbol, tint: Theme.sky, caption: reason.headline,
                       clock: waiting ? nil : .until(model.now.addingTimeInterval(remaining)), clockTint: Theme.text,
-                      note: waiting ? "A break is waiting until you're done." : "Breaks will wait until you're done.")
+                      note: waiting ? "Break held until you're done." : "Breaks are held until you're done.")
         case let .paused(until):
             if let until {
                 HeroBlock(symbol: "pause.circle.fill", tint: Theme.secondary, caption: "Paused · resuming in",
@@ -156,6 +159,7 @@ struct NowView: View {
                             Button("+\(minutes)m") { model.snooze(minutes: minutes) }
                                 .buttonStyle(PillButtonStyle(height: 34))
                                 .disabled(!model.canSnooze)
+                                .accessibilityLabel("Snooze \(minutes) minute\(minutes == 1 ? "" : "s")")
                         }
                     }
                 }
@@ -274,7 +278,7 @@ struct StatsView: View {
         let day = model.stats.day(key)
         let score = model.score(for: key)
         VStack(spacing: 14) {
-            dayPicker
+            weekStrip
             ScoreGauge(score: score)
                 .padding(.top, 2)
             if score.value != nil {
@@ -285,15 +289,16 @@ struct StatsView: View {
                                 Circle().fill(penalty.kind.color).frame(width: 10, height: 10)
                                 Text(penalty.label).font(Theme.rounded(14))
                                 Spacer()
-                                Text("▾\(penalty.points)")
+                                Text("−\(penalty.points)")
                                     .font(Theme.rounded(13.5, .semibold).monospacedDigit())
                                     .foregroundStyle(Theme.secondary)
+                                    .accessibilityLabel("minus \(penalty.points) points")
                             }
                         }
                     }
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.stroke))
                 }
             }
             Text(score.verdict)
@@ -304,7 +309,7 @@ struct StatsView: View {
             HStack(spacing: 6) {
                 StatCell(title: "Screen time", value: Format.compact(day.screenTime))
                 StatCell(title: "Breaks", value: "\(day.breaksTaken + day.naturalBreaks)")
-                StatCell(title: day.postureChecks > 0 ? "Longest" : "Longest stretch",
+                StatCell(title: "Longest stretch",
                          value: Format.compact(max(day.longestStretch, key == model.todayKey ? model.currentStretch : 0)))
                 if day.postureChecks > 0 {
                     StatCell(title: "Posture", value: "\(day.postureGood * 100 / day.postureChecks)%")
@@ -313,29 +318,63 @@ struct StatsView: View {
         }
     }
 
-    private var dayPicker: some View {
-        let index = keys.firstIndex(of: key) ?? keys.count - 1
-        return HStack {
-            Button { selectedKey = keys[max(0, index - 1)] } label: {
-                Image(systemName: "chevron.left").frame(width: 28, height: 28).contentShape(Rectangle())
-            }
-            .disabled(index == 0)
-            Spacer()
+    /// The last 7 days as dots coloured by score; tap one to see that day.
+    private var week: [String] {
+        let cal = Calendar.current
+        return (0..<7).reversed()
+            .compactMap { cal.date(byAdding: .day, value: -$0, to: model.now) }
+            .map { StatsStore.key(for: $0) }
+    }
+
+    private var weekStrip: some View {
+        VStack(spacing: 10) {
             Text(key == model.todayKey ? "Today's Screen Score" : Self.title(for: key))
                 .font(Theme.rounded(15, .semibold))
-            Spacer()
-            Button { selectedKey = keys[min(keys.count - 1, index + 1)] } label: {
-                Image(systemName: "chevron.right").frame(width: 28, height: 28).contentShape(Rectangle())
+            HStack(spacing: 0) {
+                ForEach(week, id: \.self) { dayKey in
+                    let value = model.stats.days[dayKey] == nil && dayKey != model.todayKey
+                        ? nil : model.score(for: dayKey).value
+                    Button { selectedKey = dayKey == model.todayKey ? nil : dayKey } label: {
+                        VStack(spacing: 6) {
+                            Circle()
+                                .fill(Self.dotColor(value))
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(Color.white.opacity(dayKey == key ? 0.85 : 0), lineWidth: 1.5)
+                                    .padding(-4))
+                            Text(Self.weekday(for: dayKey))
+                                .font(Theme.rounded(10.5, .semibold))
+                                .foregroundStyle(dayKey == key ? Theme.text : Theme.tertiary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(Self.title(for: dayKey)), \(value.map { "score \($0)" } ?? "no score")")
+                    .accessibilityAddTraits(dayKey == key ? .isSelected : [])
+                }
             }
-            .disabled(index >= keys.count - 1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Theme.fill))
+            .overlay(Capsule().strokeBorder(Theme.stroke))
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(Theme.secondary)
-        .padding(.horizontal, 6)
-        .frame(height: 38)
-        .background(Capsule().fill(Theme.fill))
-        .overlay(Capsule().strokeBorder(Theme.stroke))
+    }
+
+    static func dotColor(_ value: Int?) -> Color {
+        guard let value else { return Color.white.opacity(0.12) }
+        if value >= 80 { return Theme.mint }
+        if value >= 50 { return Theme.gold }
+        return Theme.pink
+    }
+
+    static func weekday(for key: String) -> String {
+        let parser = DateFormatter()
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: key) else { return "" }
+        let out = DateFormatter()
+        out.dateFormat = "EEEEE"
+        return out.string(from: date)
     }
 
     static func title(for key: String) -> String {
@@ -488,6 +527,6 @@ private struct StatTile: View {
             Spacer(minLength: 0)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.fill))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.fill))
     }
 }

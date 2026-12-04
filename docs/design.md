@@ -278,3 +278,26 @@ built-in pose detector.
   mirror, pose dots, the advice, live distance and a progress bar. The camera stays on and re-checks every few
   frames; once posture is good and distance is OK for 1.5 s it shows "That's better" and shrinks back into
   the notch. "Later", a break starting, or 90 s also close it.
+
+## Addendum: changes after the full app review (2026-12-04)
+
+These replace anything above that says otherwise.
+
+- **Away vs. sitting still.** Being idle on a call (any smart pause except video) is not being away.
+  An idle refund never hands back work counted before a pause, break or sleep. A long tick gap with
+  a locked or dark screen counts as sleep even when the wake notice arrives late.
+- **Calls.** Meeting detection defaults to "camera or microphone"; the microphone check asks each
+  app whether it is recording (macOS 14.2+), ignoring system helpers such as Siri and dictation.
+  A call or screen share that starts mid-break ends the break without counting it either way and
+  holds it until the call ends. Snoozing a held break moves it back.
+- **Typing.** A due break waits for 2 seconds without a key press, at most 15 seconds.
+- **Posture panel.** Closes on a warning, a smart pause, going away, a break or a pause, or when
+  the coach is turned off; never opens over any of these. Esc or the outlined Later button closes
+  it and puts the next check off once. No posture checks while the microphone is in use.
+  Turning the coach on calibrates if there is no baseline.
+- **Settings.** No "Start a break now" button; the timed posture reminder is off while camera
+  checks are on.
+- **Stats.** The ‹ › day picker is replaced by 7 dots (last 7 days, coloured by score).
+  An unreadable stats file is moved aside, never overwritten.
+- **Security.** Hardened runtime with only the camera entitlement; one copy of Pause at a time;
+  testing switches are read only from the command line.

@@ -93,7 +93,7 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     public var launchAtLogin = false
     public var nudges: [NudgeKind: NudgeSetting] = PauseSettings.defaultNudges
     public var pauseForMeetings = true
-    public var meetingTrigger: MeetingTrigger = .camera
+    public var meetingTrigger: MeetingTrigger = .cameraOrMic
     public var pauseForScreenSharing = true
     public var pauseForVideo = false
     public var idleThresholdMinutes = 5
@@ -128,7 +128,9 @@ public struct PauseSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case workMinutes, shortBreakSeconds, longBreaksEnabled, longBreakEvery, longBreakMinutes
         case warningSeconds, keepBreakUntilBack, strictness, soundsEnabled, soundVolume
-        case menuBarStyle, menuBarShowsTime, launchAtLogin, nudges, pauseForMeetings, meetingTrigger
+        case menuBarStyle, menuBarShowsTime, launchAtLogin, nudges, pauseForMeetings
+        // Stored under a new name so everyone moves to the new default (camera or a mic in use by a call app).
+        case meetingTrigger = "meetingDetection"
         case pauseForScreenSharing, pauseForVideo, idleThresholdMinutes, countAwayAsBreak
         case hasCompletedOnboarding, debugWorkSeconds
         case postureCoachEnabled, postureCheckMinutes, postureSensitivity, postureBaseline

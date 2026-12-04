@@ -22,13 +22,6 @@ public enum Messages {
         "Lean forward, stretch your lower back",
     ]
 
-    public static let shortSubtitles = [
-        "Rest your eyes on something at least 20 feet away until the countdown ends.",
-        "Pick the farthest thing you can see and let your eyes settle on it.",
-        "Blink slowly and let your focus drift far away.",
-        "Let your eye muscles relax. The screen can wait a few seconds.",
-        "Look past the screen, as far as the room allows.",
-    ]
 
     /// Stand-up stretches for a long break.
     public static let longTitles = [
@@ -44,20 +37,7 @@ public enum Messages {
         "Stretch your calves against a wall",
     ]
 
-    public static let longSubtitles = [
-        "Stand up, roll your shoulders and get some water. Your screen will be here when you're back.",
-        "Take a short walk and let your thoughts wander until the timer ends.",
-        "Stretch your neck, back and wrists. Breathe deeply.",
-        "Get a glass of water and look out of a window for a while.",
-    ]
 
-    public static let warningLines = [
-        "Almost time. Your eyes will thank you.",
-        "A short break is coming up.",
-        "Wrap up your thought. A break is near.",
-        "Get ready to look away for a moment.",
-        "Your next break is just around the corner.",
-    ]
 
     public static let welcomeBack = "Welcome back. Fresh start."
 
@@ -70,12 +50,6 @@ public enum Messages {
         let pool = (kind == .long ? longTitles : shortTitles).filter { $0 != previous }
         return pool.randomElement()!
     }
-
-    public static func breakSubtitle(_ kind: BreakKind) -> String {
-        (kind == .long ? longSubtitles : shortSubtitles).randomElement()!
-    }
-
-    public static func warningLine() -> String { warningLines.randomElement()! }
 
     public static func nudge(_ kind: NudgeKind) -> (symbol: String, text: String) {
         switch kind {

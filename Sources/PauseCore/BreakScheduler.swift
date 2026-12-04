@@ -17,14 +17,18 @@ public struct SchedulerInput: Equatable, Sendable {
     public var videoPlaying: Bool
     /// The Mac reported sleeping since the previous tick (a long gap without this is just a late timer).
     public var sleptSinceLastTick: Bool
+    /// Seconds since the last key press, so a break can wait for a pause in typing.
+    public var secondsSinceTyping: TimeInterval
 
     public init(idleSeconds: TimeInterval, screenLocked: Bool, smartPause: SmartPauseReason?,
-                videoPlaying: Bool = false, sleptSinceLastTick: Bool = false) {
+                videoPlaying: Bool = false, sleptSinceLastTick: Bool = false,
+                secondsSinceTyping: TimeInterval = .infinity) {
         self.idleSeconds = idleSeconds
         self.screenLocked = screenLocked
         self.smartPause = smartPause
         self.videoPlaying = videoPlaying
         self.sleptSinceLastTick = sleptSinceLastTick
+        self.secondsSinceTyping = secondsSinceTyping
     }
 
     public static let active = SchedulerInput(idleSeconds: 0, screenLocked: false, smartPause: nil)
@@ -32,6 +36,8 @@ public struct SchedulerInput: Equatable, Sendable {
 
 public enum BreakEndReason: Equatable, Sendable {
     case completed, skipped, emergencyExit
+    /// A call or screen share started mid-break: the break steps aside and comes back after it.
+    case interrupted
 }
 
 public enum SchedulerEvent: Equatable, Sendable {
@@ -75,7 +81,10 @@ public struct BreakScheduler {
 
     public var settings: PauseSettings {
         didSet {
-            if remaining > settings.workInterval { remaining = settings.workInterval }
+            // Only a shorter work interval cuts the countdown; other changes leave a snooze alone.
+            if settings.workInterval != oldValue.workInterval, remaining > settings.workInterval {
+                remaining = settings.workInterval
+            }
         }
     }
 
@@ -96,11 +105,19 @@ public struct BreakScheduler {
     private var awaySince: Date?
     private var smartReason: SmartPauseReason?
     private var breakWaiting = false
+    /// Seconds counted since the last pause, break, sleep or time away: the most an idle refund can hand back.
+    private var countedSinceGap: TimeInterval = 0
+    /// Seconds a due break has already waited for typing to stop.
+    private var typingWait: TimeInterval = 0
 
     /// Seconds to wait after a smart pause ends before a held break's warning.
     public static let smartPauseCooldown: TimeInterval = 30
     /// A tick gap longer than this means the Mac was asleep.
     public static let sleepGap: TimeInterval = 30
+    /// A due break waits while you type, until this many seconds pass without a key press...
+    public static let typingPause: TimeInterval = 2
+    /// ...but never longer than this.
+    public static let maxTypingWait: TimeInterval = 15
 
     public init(settings: PauseSettings, now: Date, calendar: Calendar = .current) {
         self.settings = settings
@@ -157,6 +174,17 @@ public struct BreakScheduler {
 
         if var b = activeBreak {
             guard !b.done else { return events }
+            // A call or screen share that starts during the break: get out of its way, hold the break for later.
+            if let reason = input.smartPause, reason != .video, smartReason == nil {
+                activeBreak = nil
+                breaksStarted -= 1
+                smartReason = reason
+                breakWaiting = true
+                remaining = 0
+                events.append(.breakEnded(b.kind, .interrupted, stretch: currentStretch))
+                events.append(.smartPauseStarted(reason))
+                return events
+            }
             b.elapsed += dt
             activeBreak = b
             if b.elapsed >= b.total {
@@ -175,25 +203,31 @@ public struct BreakScheduler {
             if let until = pausedUntil, now >= until {
                 isPaused = false
                 pausedUntil = nil
+                countedSinceGap = 0
                 events.append(.pauseEnded)
             }
             return events
         }
 
         // A long gap between ticks means the Mac slept: treat it as time away.
-        if dt > Self.sleepGap, awaySince == nil, input.sleptSinceLastTick {
+        // The wake notice can arrive after the first tick, so a locked or dark screen counts too.
+        if dt > Self.sleepGap, awaySince == nil, input.sleptSinceLastTick || input.screenLocked {
             awaySince = previous
+            countedSinceGap = 0
             events += hideWarning()
             events.append(.wentAway)
             dt = 0
         }
 
-        let idleNow = input.screenLocked || (input.idleSeconds >= settings.idleThreshold && !input.videoPlaying)
+        // Sitting still is not being away while watching a video or on a call.
+        let idleNow = input.screenLocked
+            || (input.idleSeconds >= settings.idleThreshold && !input.videoPlaying && input.smartPause == nil)
         if awaySince == nil, idleNow {
             let idleFor = input.screenLocked ? 0 : input.idleSeconds
             awaySince = now.addingTimeInterval(-idleFor)
-            // Hand back the idle seconds already counted before the threshold.
-            let refund = min(max(0, idleFor - dt), currentStretch)
+            // Hand back the idle seconds already counted before the threshold (never work from before a pause).
+            let refund = min(max(0, idleFor - dt), currentStretch, countedSinceGap)
+            countedSinceGap = 0
             currentStretch -= refund
             remaining = min(settings.workInterval, remaining + refund)
             lastTickActiveSeconds = -refund
@@ -209,6 +243,7 @@ public struct BreakScheduler {
 
         remaining -= dt
         currentStretch += dt
+        countedSinceGap += dt
         lastTickActiveSeconds = dt
 
         if input.smartPause != smartReason {
@@ -238,7 +273,14 @@ public struct BreakScheduler {
             warningShown = true
             events.append(.warningStarted)
         }
-        if remaining <= 0 { events += beginBreak() }
+        if remaining <= 0 {
+            // Let a sentence finish: wait for a short pause in typing before the screen goes dark.
+            if input.secondsSinceTyping < Self.typingPause, typingWait < Self.maxTypingWait {
+                typingWait += max(dt, 1)
+                return events
+            }
+            events += beginBreak()
+        }
         return events
     }
 
@@ -257,7 +299,10 @@ public struct BreakScheduler {
     public mutating func snooze(by seconds: TimeInterval, now: Date) -> (SnoozeResult, [SchedulerEvent]) {
         if let blocker = snoozeBlocker { return (blocker, []) }
         var events: [SchedulerEvent] = []
-        remaining += seconds
+        // A break held by a meeting moves back too, instead of coming 30 seconds after the call.
+        breakWaiting = false
+        typingWait = 0
+        remaining = max(0, remaining) + seconds
         snoozesUsedToday += 1
         snoozesUsedThisBreak += 1
         if warningShown, remaining > TimeInterval(settings.warningSeconds) {
@@ -300,6 +345,7 @@ public struct BreakScheduler {
         guard isPaused else { return [] }
         isPaused = false
         pausedUntil = nil
+        countedSinceGap = 0
         lastTick = now
         return [.pauseEnded]
     }
@@ -322,6 +368,7 @@ public struct BreakScheduler {
 
     private mutating func returnFromAway(since: Date, now: Date) -> SchedulerEvent {
         awaySince = nil
+        countedSinceGap = 0
         let awayFor = now.timeIntervalSince(since)
         let stretch = currentStretch
         let natural = settings.countAwayAsBreak && awayFor >= settings.shortBreak
@@ -339,6 +386,7 @@ public struct BreakScheduler {
         var events = hideWarning()
         let kind = nextKind
         breaksStarted += 1
+        typingWait = 0
         let total = kind == .long ? settings.longBreak : settings.shortBreak
         activeBreak = ActiveBreak(kind: kind, total: total)
         events.append(.breakStarted(kind, duration: total))
@@ -350,6 +398,7 @@ public struct BreakScheduler {
         let stretch = currentStretch
         activeBreak = nil
         currentStretch = 0
+        countedSinceGap = 0
         remaining = settings.workInterval
         snoozesUsedThisBreak = 0
         warningShown = false

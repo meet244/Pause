@@ -7,17 +7,25 @@ away for 20 seconds.
 ## What it does
 
 - **Menu bar countdown.** Click it for **Now** (time to the next break,
-  Start break now, +1m / +5m / +15m, Pause breaks) and **Stats** (today's
-  Screen Score out of 100 and what cost you points). Right-click it for a
-  quick menu.
+  Start break now, +1m / +5m / +15m, Pause breaks) and **Stats** (Screen
+  Score out of 100, what cost you points, and the last 7 days as dots).
+  Right-click it for a quick menu.
 - **"Almost time" pop-up** one minute before a break, with the same snooze
   buttons.
 - **Full-screen break**: the screen blurs on every display and a countdown
-  runs. Every 4th break is a 5-minute long break.
+  runs. Every 4th break is a 5-minute long break. If you're typing when a
+  break is due, it waits for a pause in your typing (up to 15 seconds).
 - **Nudges**: small reminders to blink (every 10 min) and sit up straight
   (every 30 min). A water reminder can be turned on in Settings.
-- **Smart pause**: breaks wait while your camera is on (meetings) or your
-  screen is being shared. When you're done, the break comes 30 seconds later.
+- **Smart pause**: breaks wait while you're on a call (camera on, or an app
+  recording from the microphone) or sharing your screen. When you're done,
+  the break comes 30 seconds later. A call that starts during a break ends
+  the break, and the break comes back after the call.
+- **Posture coach** (off until you turn it on in Settings → Wellness): every
+  few minutes the camera turns on for about 2 seconds and Apple's on-device
+  pose detection finds your eyes and shoulders. If your posture or distance
+  needs fixing, a large panel with a live view helps you fix it (camera on up
+  to 90 seconds). Good posture shows nothing.
 - **Stepping away**: after 5 minutes without input, or when the Mac is locked
   or asleep, timers stop. Coming back counts as a break.
 - **Strictness**:
@@ -31,9 +39,10 @@ away for 20 seconds.
   In an emergency in Hardcore mode, hold Esc for 3 seconds, or press and
   hold the hint at the bottom of the break screen.
 
-No permission pop-ups are needed. Pause reads whether the camera or
-microphone is in use and how long you've been idle, but never records
-anything.
+Breaks need no permissions. Pause reads whether the camera or microphone is
+in use and how long you've been idle, but never records anything. The
+posture coach asks for camera access; frames are analysed in memory and never
+saved or sent anywhere.
 
 ## Build and install
 
@@ -58,7 +67,8 @@ scripts/test.sh
 
 ### Testing aids
 
-Launch arguments, for trying things quickly:
+Launch arguments, for trying things quickly (only read from the command
+line, never saved):
 
 | Argument | Effect |
 |---|---|
@@ -78,14 +88,16 @@ sees: idle time, camera, mic, screen sharing and video.
 ## Where things live
 
 - Settings: `defaults read local.pause.app`
-- Stats (30 days): `~/Library/Application Support/Pause/stats.json`
+- Stats (30 days): `~/Library/Application Support/Pause/stats.json`. If the
+  file can't be read, it's kept as `stats-unreadable-<time>.json` next to it.
 
 ## Uninstall
 
-1. Right-click the menu bar icon and choose **Quit Pause**.
-2. Turn off **Start Pause when I log in** first if you turned it on.
-3. Delete `/Applications/Pause.app`, `~/Library/Application Support/Pause`,
-   and run `defaults delete local.pause.app`.
+1. Turn off **Start Pause when I log in** in Settings if you turned it on.
+2. Right-click the menu bar icon and choose **Quit Pause**.
+3. Delete `/Applications/Pause.app`, `~/Library/Application Support/Pause`
+   and, if it exists, `~/Library/LaunchAgents/local.pause.app.plist`.
+4. Run `defaults delete local.pause.app` and `tccutil reset Camera local.pause.app`.
 
 ## Project layout
 
@@ -104,7 +116,8 @@ No images are kept.
 ### Code signing
 
 `scripts/build-app.sh` signs with a self-signed certificate called **Pause Local Signing** in your login
-keychain when it exists. Keeping the same signing identity means macOS remembers Pause's camera permission
+keychain when it exists, with the hardened runtime on (so no other program can load code into Pause and use
+its camera permission). Keeping the same signing identity means macOS remembers Pause's camera permission
 across rebuilds. Without it the build is signed ad-hoc and macOS asks for camera access again after each
 update. To remove the certificate: open Keychain Access → login → My Certificates → delete
 "Pause Local Signing".

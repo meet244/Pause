@@ -2,10 +2,17 @@ import AppKit
 import SwiftUI
 import PauseCore
 
-/// The big panel that grows out of the camera notch when posture or distance is really off.
+/// A floating panel that takes key focus (without activating Pause), so Esc reaches it.
+final class KeyPanel: FloatingPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+
+/// The big panel that grows out of the camera notch when posture or distance is off.
 @MainActor
 final class CorrectionPanelController {
-    private var panel: FloatingPanel?
+    private var panel: KeyPanel?
 
     func show(coach: PostureCoach) {
         guard panel == nil else { return }
@@ -14,13 +21,16 @@ final class CorrectionPanelController {
         let visible = screen.visibleFrame
         // Covers well over half the screen, hanging from the top centre (the notch).
         let size = CGSize(width: max(640, visible.width * 0.62), height: max(460, visible.height * 0.7))
-        let panel = FloatingPanel(level: .statusBar)
+        let panel = KeyPanel(level: .statusBar)
         panel.hasShadow = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.onCancel = { [weak coach] in MainActor.assumeIsolated { coach?.later() } }
         panel.contentView = NSHostingView(rootView: CorrectionView(coach: coach))
         panel.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 6,
                               width: size.width, height: size.height), display: true)
         coach.panelVisible = false
         panel.orderFrontRegardless()
+        panel.makeKey()
         self.panel = panel
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { coach.panelVisible = true }
@@ -44,6 +54,7 @@ final class CorrectionPanelController {
 
 struct CorrectionView: View {
     @ObservedObject var coach: PostureCoach
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String {
         if coach.correctionDone { return "That's better" }
@@ -94,12 +105,13 @@ struct CorrectionView: View {
         .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).strokeBorder(Theme.stroke))
         .overlay(alignment: .topTrailing) {
             if !coach.correctionDone {
-                Button("Later") { coach.stopCorrection() }
-                    .buttonStyle(HoverPillButtonStyle(height: 32))
-                    .padding(14)
+                Button("Later") { coach.later() }
+                    .buttonStyle(HoverPillButtonStyle(height: 34, outlined: true))
+                    .keyboardShortcut(.cancelAction)
+                    .padding(16)
             }
         }
-        .scaleEffect(coach.panelVisible ? 1 : 0.08, anchor: .top)
+        .scaleEffect(coach.panelVisible || reduceMotion ? 1 : 0.08, anchor: .top)
         .opacity(coach.panelVisible ? 1 : 0)
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.25), value: title)

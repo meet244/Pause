@@ -76,11 +76,15 @@ public struct StatsStore: Codable, Equatable, Sendable {
         days = days.filter { $0.key >= cutoff }
     }
 
-    /// Missing or unreadable files give an empty store.
-    public static func load(from url: URL) -> StatsStore {
-        guard let data = try? Data(contentsOf: url),
-              let store = try? JSONDecoder().decode(StatsStore.self, from: data) else { return StatsStore() }
-        return store
+    /// A missing file gives an empty store. An unreadable one is moved aside first
+    /// (to `stats-unreadable-<time>.json`), so saving the new store never wipes it.
+    public static func load(from url: URL, now: Date = Date()) -> StatsStore {
+        guard let data = try? Data(contentsOf: url) else { return StatsStore() }
+        if let store = try? JSONDecoder().decode(StatsStore.self, from: data) { return store }
+        let stamp = Int(now.timeIntervalSince1970)
+        let aside = url.deletingLastPathComponent().appendingPathComponent("stats-unreadable-\(stamp).json")
+        try? FileManager.default.moveItem(at: url, to: aside)
+        return StatsStore()
     }
 
     public func save(to url: URL) throws {

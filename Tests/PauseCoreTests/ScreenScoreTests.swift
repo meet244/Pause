@@ -69,10 +69,8 @@ final class ScreenScoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Messages.shortTitles.count, 10)
         XCTAssertGreaterThanOrEqual(Messages.longTitles.count, 6)
         XCTAssertFalse(Messages.breakTitle(.short).isEmpty)
-        XCTAssertFalse(Messages.breakSubtitle(.long).isEmpty)
-        XCTAssertFalse(Messages.warningLine().isEmpty)
         for kind in NudgeKind.allCases { XCTAssertFalse(Messages.nudge(kind).text.isEmpty) }
-        let all = (Messages.shortTitles + Messages.longTitles + Messages.warningLines).joined(separator: " ")
+        let all = (Messages.shortTitles + Messages.longTitles).joined(separator: " ")
         XCTAssertFalse(all.localizedCaseInsensitiveContains("LookAway"))
     }
 

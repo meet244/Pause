@@ -19,19 +19,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = BreakOverlayController(model: model)
         model.onNudge = { [pill] kind in pill.show(kind) }
         model.onWelcomeBack = { [pill] in pill.show(symbol: "sun.max.fill", text: Messages.welcomeBack, color: Theme.gold) }
-        model.onPostureAdvice = { [pill] text in pill.showPosture(text) }
         settingsWindow = SettingsWindowController(model: model)
         model.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         welcome = WelcomeWindowController(model: model)
         model.start()
         welcome.showIfNeeded()
-        if let raw = UserDefaults.standard.string(forKey: "openSettings"), let section = SettingsSection(rawValue: raw) {
+        if let raw = LaunchArgs.string("openSettings"), let section = SettingsSection(rawValue: raw) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.settingsWindow.show(section: section) }
         }
-        if let name = UserDefaults.standard.string(forKey: "previewNudge"), let kind = NudgeKind(rawValue: name) {
+        if let name = LaunchArgs.string("previewNudge"), let kind = NudgeKind(rawValue: name) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.model.previewNudge(kind) }
         }
-        if UserDefaults.standard.bool(forKey: "showPopover") {
+        if LaunchArgs.bool("showPopover") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.statusItem.togglePopover() }
         }
     }
@@ -59,11 +58,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var now = Date()
 
     /// UI hooks, set by the window controllers.
-    var onEvents: (([SchedulerEvent]) -> Void)?
     var onNudge: ((NudgeKind) -> Void)?
     var onWelcomeBack: (() -> Void)?
-    /// Shows the posture card with this advice (from a camera check).
-    var onPostureAdvice: ((String) -> Void)?
 
     /// Camera posture checks.
     let posture = PostureCoach()
@@ -76,6 +72,8 @@ final class AppModel: ObservableObject {
     private let smart = SmartPauseMonitor()
     private var timer: Timer?
     private var lastSave = Date()
+    /// What was last written to disk, so an unchanged minute isn't saved again.
+    private var savedStats: StatsStore?
     private var lastTick = Date()
     /// Keeps macOS from napping Pause, so the break timer never runs late.
     private var activity: NSObjectProtocol?
@@ -86,8 +84,10 @@ final class AppModel: ObservableObject {
            let decoded = try? JSONDecoder().decode(PauseSettings.self, from: data) {
             loaded = decoded
         }
-        let debug = UserDefaults.standard.integer(forKey: "debugWorkSeconds")
+        let debug = LaunchArgs.int("debugWorkSeconds")
         if debug > 0 { loaded.debugWorkSeconds = debug }
+        // Match what macOS actually has, in case the login item was removed in System Settings.
+        loaded.launchAtLogin = LoginItem.isEnabled
         settings = loaded
         var store = StatsStore.load(from: Self.statsURL)
         store.prune(keepingDays: 30, now: Date())
@@ -99,13 +99,21 @@ final class AppModel: ObservableObject {
 
     func start() {
         posture.willUseCamera = { [weak self] in self?.smart.ignoreCamera(for: 14) }
+        // The big posture panel never opens over a break, the "almost time" pop-up, a call or a pause.
+        posture.mayInterrupt = { [weak self] in
+            guard let self else { return false }
+            return self.postureCoachActive && self.scheduler.nudgesAllowed && self.smart.reason == nil
+        }
+        // "Later" puts the next check off for a while.
+        posture.onLater = { [weak self] in self?.postureClock.nobodySeen() }
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "Pause keeps the break timer on time")
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = 0.1
+        // Generous tolerance lets macOS batch the wake-ups; countdowns redraw on their own exact seconds.
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -134,7 +142,8 @@ final class AppModel: ObservableObject {
                                    screenLocked: idle.lockedOrAsleep,
                                    smartPause: reason,
                                    videoPlaying: smart.videoPlaying,
-                                   sleptSinceLastTick: idle.slept(since: previousTick))
+                                   sleptSinceLastTick: idle.slept(since: previousTick),
+                                   secondsSinceTyping: idle.secondsSinceTyping)
         let events = scheduler.tick(now: now, input: input)
         let active = scheduler.lastTickActiveSeconds
         if active != 0 {
@@ -162,8 +171,12 @@ final class AppModel: ObservableObject {
             case .breakStarted:
                 playSound(Sounds.breakStart)
                 posture.stopCorrection()
+            case .warningStarted, .smartPauseStarted, .wentAway:
+                posture.stopCorrection()
             case .breakCountdownFinished:
                 playSound(Sounds.breakEnd)
+            case .breakEnded(_, .interrupted, _):
+                break   // a call started; the break comes back after it
             case let .breakEnded(_, reason, stretch):
                 stats.modify(on: now) {
                     if reason == .completed { $0.breaksTaken += 1 } else { $0.breaksSkipped += 1 }
@@ -189,15 +202,23 @@ final class AppModel: ObservableObject {
             }
         }
         publish(now: now)
-        if !events.isEmpty { onEvents?(events) }
     }
 
     private func publish(now: Date = Date()) {
-        self.now = now
-        status = scheduler.status
-        currentStretch = scheduler.currentStretch
-        snoozesLeftToday = scheduler.snoozesLeftToday
-        canSnooze = scheduler.canSnooze
+        // Only touch what changed: every assignment wakes every view watching the model.
+        let newStatus = scheduler.status
+        // The clock moves with the status; on its own only where a view counts up from it (away)
+        // or the break screen keeps its focus (on a break).
+        let clockNeeded: Bool
+        switch newStatus {
+        case .away, .onBreak, .breakDone: clockNeeded = true
+        default: clockNeeded = false
+        }
+        if status != newStatus || clockNeeded { self.now = now }
+        if status != newStatus { status = newStatus }
+        if currentStretch != scheduler.currentStretch { currentStretch = scheduler.currentStretch }
+        if snoozesLeftToday != scheduler.snoozesLeftToday { snoozesLeftToday = scheduler.snoozesLeftToday }
+        if canSnooze != scheduler.canSnooze { canSnooze = scheduler.canSnooze }
     }
 
     // MARK: - Actions
@@ -216,11 +237,13 @@ final class AppModel: ObservableObject {
     func finishBreak() { process(scheduler.finishBreak(now: Date())) }
 
     func pause(for duration: TimeInterval?) {
+        posture.stopCorrection()
         let now = Date()
         process(scheduler.pause(until: duration.map { now.addingTimeInterval($0) }, now: now))
     }
 
     func pauseUntilTomorrow() {
+        posture.stopCorrection()
         let cal = Calendar.current
         let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: Date())!)
         process(scheduler.pause(until: tomorrow, now: Date()))
@@ -234,21 +257,18 @@ final class AppModel: ObservableObject {
 
     var postureCoachActive: Bool { settings.postureCoachEnabled && settings.postureBaseline != nil }
 
-    /// Minutes between checks right now (longer after checks that found nobody).
-    var postureIntervalNow: Int { postureClock.currentIntervalMinutes(base: settings.postureCheckMinutes) }
-
-    /// Active screen time left until the next check.
-    var postureSecondsUntilNext: Int { postureClock.secondsUntilNext(intervalMinutes: settings.postureCheckMinutes) }
-
     /// Turning the coach on asks for camera access first.
     func setPostureCoach(_ on: Bool) async {
         guard on else {
             settings.postureCoachEnabled = false
+            posture.stopCorrection()
             return
         }
         if await PostureCamera.requestAccess() {
             settings.postureCoachEnabled = true
             postureClock.reset()
+            // Checks need a "sitting well" reference: take it now if there isn't one yet.
+            if settings.postureBaseline == nil { await calibratePosture() }
         } else {
             posture.problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
             settings.postureCoachEnabled = false
@@ -278,8 +298,9 @@ final class AppModel: ObservableObject {
             posture.problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
             return
         }
-        // Don't take the camera from a call that's using it.
-        guard !MeetingDetector.cameraInUse() else { return }
+        // Don't take the camera from a call, and don't put a live mirror on a call that might be sharing the screen.
+        // (A camera light from Pause's own check a moment ago doesn't count.)
+        guard posture.cameraRecentlyOurs || !MeetingDetector.cameraInUse(), !MeetingDetector.micInUse() else { return }
         let minDistance = settings.checkScreenDistance ? Double(settings.minScreenDistanceCm) : nil
         guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity,
                                                 minDistance: minDistance)
@@ -307,8 +328,9 @@ final class AppModel: ObservableObject {
     }
 
     func saveStats() {
-        try? stats.save(to: Self.statsURL)
         lastSave = Date()
+        guard stats != savedStats else { return }
+        if (try? stats.save(to: Self.statsURL)) != nil { savedStats = stats }
     }
 
     // MARK: - Helpers
@@ -332,7 +354,12 @@ final class AppModel: ObservableObject {
         scheduler.settings = settings
         smart.invalidate()
         if settings.launchAtLogin != old.launchAtLogin {
-            try? LoginItem.set(settings.launchAtLogin)
+            do {
+                try LoginItem.set(settings.launchAtLogin)
+            } catch {
+                // Couldn't change it: show the real state instead of a switch that lies.
+                DispatchQueue.main.async { [weak self] in self?.settings.launchAtLogin = LoginItem.isEnabled }
+            }
         }
         publish()
     }

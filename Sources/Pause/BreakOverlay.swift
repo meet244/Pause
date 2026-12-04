@@ -44,7 +44,7 @@ final class BreakOverlayController {
     private var focusCancellable: AnyCancellable?
     private var keyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
-    private var current: (kind: BreakKind, title: String, subtitle: String, started: Date)?
+    private var current: (kind: BreakKind, title: String, started: Date)?
     private var lastEscape: Date?
     private var holdTimer: Timer?
     private var holdStarted: Date?
@@ -84,7 +84,7 @@ final class BreakOverlayController {
     private func show(_ kind: BreakKind) {
         let title = Messages.breakTitle(kind, excluding: lastTitle)
         lastTitle = title
-        current = (kind, title, Messages.breakSubtitle(kind), Date())
+        current = (kind, title, Date())
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == getpid() ? nil : front
         buildWindows(fade: true)
@@ -105,7 +105,7 @@ final class BreakOverlayController {
         for screen in NSScreen.screens {
             let window = BreakWindow(screen: screen)
             let view = BreakView(overlay: state, kind: current.kind, title: current.title,
-                                 subtitle: current.subtitle, started: current.started,
+                                 started: current.started,
                                  skip: { [weak self] in self?.skipAnimated() })
                 .environmentObject(model)
             window.contentView = NSHostingView(rootView: view)
@@ -242,7 +242,6 @@ struct BreakView: View {
     @ObservedObject var overlay: OverlayState
     let kind: BreakKind
     let title: String
-    let subtitle: String
     let started: Date
     let skip: () -> Void
     @State private var mouseHolding = false
@@ -306,18 +305,25 @@ struct BreakView: View {
                         style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .shadow(color: Theme.pink.opacity(0.55), radius: 14)
+                // Drawn as one GPU layer (with room for the glow), so the moving ring stays cheap.
+                .padding(24)
+                .drawingGroup()
+                .padding(-24)
                 .animation(overlay.completing ? .easeInOut(duration: BreakOverlayController.completeDuration)
                                               : .linear(duration: 1), value: progress)
             VStack(spacing: 0) {
                 if isDone {
-                    Text("Done")
-                        .font(.system(size: 96, weight: .light, design: .rounded))
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 92, weight: .light, design: .rounded))
+                        .foregroundStyle(Theme.mint)
+                        .accessibilityLabel("Break complete")
                 } else {
                     CountdownTimeline(endsAt: model.now.addingTimeInterval(remaining)) { left in
                         VStack(spacing: 0) {
+                            // One size for the whole break, so the number doesn't jump at the last minute.
                             RollingText(text: Format.breakClock(overlay.completing ? 0 : left),
-                                        font: .system(size: left < 60 ? 160 : 116, weight: .light, design: .rounded))
-                            Text(left < 60 ? "seconds" : "minutes")
+                                        font: .system(size: kind == .long ? 136 : 160, weight: .light, design: .rounded))
+                            Text(kind == .short ? "look far away" : left < 60 ? "seconds" : "minutes")
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .tracking(3)
                                 .textCase(.uppercase)
@@ -421,14 +427,17 @@ private struct KeyCap: View {
 /// Plain text that gains a soft pill background only while hovered.
 struct HoverPillButtonStyle: ButtonStyle {
     var height: CGFloat = 40
+    /// Shows a thin outline even when not hovered, so the button is easy to find.
+    var outlined = false
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration, height: height)
+        HoverBody(configuration: configuration, height: height, outlined: outlined)
     }
 
     private struct HoverBody: View {
         let configuration: ButtonStyleConfiguration
         let height: CGFloat
+        let outlined: Bool
         @Environment(\.isEnabled) private var isEnabled
         @State private var hovering = false
 
@@ -437,10 +446,11 @@ struct HoverPillButtonStyle: ButtonStyle {
                 .font(Theme.rounded(15, .semibold))
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(.white.opacity(!isEnabled ? 0.3 : hovering ? 1 : 0.6))
+                .foregroundStyle(.white.opacity(!isEnabled ? 0.3 : hovering || outlined ? 1 : 0.6))
                 .padding(.horizontal, 20)
                 .frame(height: height)
                 .background(Capsule().fill(Color.white.opacity(hovering && isEnabled ? 0.16 : 0)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(outlined ? 0.35 : 0)))
                 .opacity(configuration.isPressed ? 0.7 : 1)
                 .contentShape(Capsule())
                 .onHover { hovering = $0 }

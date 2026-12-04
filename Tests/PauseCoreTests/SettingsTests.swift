@@ -16,7 +16,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(s.nudges[.water]?.enabled, false)
         XCTAssertEqual(s.nudges[.water]?.intervalMinutes, 45)
         XCTAssertTrue(s.pauseForMeetings)
-        XCTAssertEqual(s.meetingTrigger, .camera)
+        XCTAssertEqual(s.meetingTrigger, .cameraOrMic)
         XCTAssertTrue(s.pauseForScreenSharing)
         XCTAssertFalse(s.pauseForVideo)
         XCTAssertEqual(s.idleThreshold, 300)

@@ -10,6 +10,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private var cancellables: Set<AnyCancellable> = []
+    /// What the menu bar shows now, so an unchanged second doesn't redraw it.
+    private var shown: (symbol: String, text: String, label: String)?
+    private var images: [String: NSImage] = [:]
 
     init(model: AppModel) {
         self.model = model
@@ -24,9 +27,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.animates = true
         popover.delegate = self
         popover.appearance = NSAppearance(named: .darkAqua)
-        let host = NSHostingController(rootView: PopoverView().environmentObject(model))
-        host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host
 
         model.$status.combineLatest(model.$settings)
             .receive(on: RunLoop.main)
@@ -41,35 +41,58 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard let button = item.button else { return }
         var symbol = "eye"
         var title = ""
+        var label: String
         switch status {
         case let .working(remaining, _, _):
             title = Format.menuBar(remaining)
-        case let .smartPaused(_, remaining, waiting):
-            symbol = "eye.trianglebadge.exclamationmark"
+            label = "Pause: next break in \(Format.friendly(remaining))"
+        case let .smartPaused(reason, remaining, waiting):
+            switch reason {
+            case .meeting: symbol = "video"
+            case .screenSharing: symbol = "rectangle.on.rectangle"
+            case .video: symbol = "play.rectangle"
+            }
             title = waiting ? "Held" : Format.menuBar(remaining)
+            label = waiting ? "Pause: break held until you're done"
+                : "Pause: on hold, next break in \(Format.friendly(remaining))"
         case .onBreak, .breakDone:
             symbol = "eye.fill"
             title = "Break"
-        case .paused, .away:
+            label = "Pause: on a break"
+        case .paused:
             symbol = "eye.slash"
+            label = "Pause: breaks paused"
+        case .away:
+            symbol = "eye.slash"
+            label = "Pause: you're away"
         }
-        if NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil { symbol = "eye" }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Pause")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
-        image?.isTemplate = true
         // Time only: just the text; the icon comes back when there's no time to show (paused, away).
         let timeOnly = style == .timeOnly && !title.isEmpty
-        button.image = timeOnly ? nil : image
         let text: String
         switch style {
         case .iconOnly: text = ""
         case .iconAndTime: text = title.isEmpty ? "" : " " + title
         case .timeOnly: text = title
         }
+        let key = (symbol: timeOnly ? "" : symbol, text: text, label: label)
+        if let shown, shown == key { return }
+        shown = key
+        button.image = timeOnly ? nil : image(symbol)
         button.attributedTitle = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
             .baselineOffset: 0.5,
         ])
+        button.setAccessibilityLabel(label)
+    }
+
+    private func image(_ symbol: String) -> NSImage? {
+        if let cached = images[symbol] { return cached }
+        let image = (NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: "eye", accessibilityDescription: nil))?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        image?.isTemplate = true
+        images[symbol] = image
+        return image
     }
 
     @objc private func clicked() {
@@ -85,6 +108,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             popover.animates = true
             popover.performClose(nil)
         } else if let button = item.button {
+            // Built fresh each time and dropped on close, so nothing redraws while the panel is shut.
+            let host = NSHostingController(rootView: PopoverView().environmentObject(model))
+            host.sizingOptions = [.preferredContentSize]
+            popover.contentViewController = host
             NSApp.activate(ignoringOtherApps: true)
             popover.animates = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -96,6 +123,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 }
             }
         }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
     }
 
     // MARK: - Right-click menu

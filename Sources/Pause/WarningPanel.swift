@@ -4,7 +4,7 @@ import SwiftUI
 import PauseCore
 
 /// A borderless panel that floats above everything without taking focus.
-final class FloatingPanel: NSPanel {
+class FloatingPanel: NSPanel {
     init(level: NSWindow.Level) {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
                    backing: .buffered, defer: true)

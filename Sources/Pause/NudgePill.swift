@@ -19,6 +19,8 @@ final class NudgePillController {
         panel?.orderOut(nil)
 
         let panel = FloatingPanel(level: .statusBar)
+        // Look, don't touch: clicks go straight through to whatever is underneath.
+        panel.ignoresMouseEvents = true
         let host = NSHostingView(rootView: content)
         host.frame.size = host.fittingSize
         panel.contentView = host
@@ -42,11 +44,6 @@ final class NudgePillController {
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
-
-    /// Posture card with advice from a camera check ("Lean back from the screen"…).
-    func showPosture(_ text: String) {
-        present(PostureNudgeView(text: text), for: NudgeCard<EmptyView>.duration)
     }
 
     func show(_ kind: NudgeKind) {
@@ -100,6 +97,7 @@ struct NudgeCard<Art: View>: View {
     let glow: Color
     @ViewBuilder let art: () -> Art
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 12) {
@@ -122,10 +120,16 @@ struct NudgeCard<Art: View>: View {
         .background(Color.black.opacity(0.2))
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.stroke))
-        .scaleEffect(shown ? 1 : 0.7)
+        .scaleEffect(shown || reduceMotion ? 1 : 0.7)
         .opacity(shown ? 1 : 0)
         .environment(\.colorScheme, .dark)
-        .onAppear { withAnimation(.spring(response: 0.45, dampingFraction: 0.68)) { shown = true } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .onAppear {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.68)) {
+                shown = true
+            }
+        }
     }
 }
 
