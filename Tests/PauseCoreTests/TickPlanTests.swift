@@ -7,7 +7,12 @@ final class TickPlanTests: XCTestCase {
     }
 
     func testSlowWhileFarFromABreak() {
-        XCTAssertEqual(plan(.working(remaining: 900, next: .short, warning: false)), 5)
+        XCTAssertEqual(plan(.working(remaining: 1000, next: .short, warning: false)), 5)
+    }
+
+    func testTickLandsWhenTheMenuBarMinuteChanges() {
+        XCTAssertEqual(plan(.working(remaining: 482, next: .short, warning: false)), 3.05, accuracy: 1e-9)
+        XCTAssertEqual(plan(.smartPaused(.meeting, remaining: 482, breakWaiting: false)), 3.05, accuracy: 1e-9)
     }
 
     func testSlowTickNeverOvershootsTheFastZone() {

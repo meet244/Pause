@@ -131,7 +131,8 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { self?.tick() }
         }
         // Generous tolerance lets macOS batch the wake-ups; countdowns redraw on their own exact seconds.
-        timer.tolerance = interval >= TickPlan.slow ? 1 : 0.5
+        // Ticks aimed at a menu bar minute change stay tight; regular ones can drift a little.
+        timer.tolerance = interval >= TickPlan.slow ? 1 : interval.truncatingRemainder(dividingBy: 1) != 0 ? 0.1 : 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

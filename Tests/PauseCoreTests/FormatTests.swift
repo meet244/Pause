@@ -3,7 +3,13 @@ import XCTest
 
 final class FormatTests: XCTestCase {
     func testMenuBar() {
-        XCTAssertEqual(Format.menuBar(725), "13m")
+        XCTAssertEqual(Format.menuBar(725), "12m")
+        XCTAssertEqual(Format.menuBar(539), "8m")
+        XCTAssertEqual(Format.menuBar(480), "8m")
+        XCTAssertEqual(Format.menuBar(479.5), "8m")   // the panel's clock shows 08:00 here
+        XCTAssertEqual(Format.menuBar(479), "7m")
+        XCTAssertEqual(Format.secondsToNextMenuBarChange(481.5), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(Format.secondsToNextMenuBarChange(478), 59, accuracy: 1e-9)
         XCTAssertEqual(Format.menuBar(60), "1m")
         XCTAssertEqual(Format.menuBar(45), "45s")
         XCTAssertEqual(Format.menuBar(0.4), "1s")

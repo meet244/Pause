@@ -2,11 +2,16 @@ import Foundation
 
 /// Text formatting for durations shown in the UI.
 public enum Format {
-    /// Menu bar title: "13m" (minutes rounded up), "45s" under a minute.
+    /// Menu bar title: whole minutes left, matching the clock in the panel ("8:42" → "8m"); "45s" under a minute.
     public static func menuBar(_ remaining: TimeInterval) -> String {
-        let secs = max(0, remaining)
-        if secs >= 60 { return "\(Int((secs / 60).rounded(.up)))m" }
-        return "\(max(1, Int(secs.rounded(.up))))s"
+        let total = Int(max(0, remaining).rounded(.up))   // the same seconds the panel's clock shows
+        if total >= 60 { return "\(total / 60)m" }
+        return "\(max(1, total))s"
+    }
+
+    /// Seconds until `menuBar(remaining)` shows a different minute.
+    public static func secondsToNextMenuBarChange(_ remaining: TimeInterval) -> TimeInterval {
+        (max(0, remaining) + 1).truncatingRemainder(dividingBy: 60)
     }
 
     /// Countdown clock: "01:13", or "1:02:03" from an hour up. Seconds round up.
