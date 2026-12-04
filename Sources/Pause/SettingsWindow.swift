@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import SwiftUI
 import PauseCore
 
@@ -20,7 +21,9 @@ final class SettingsWindowController {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SettingsView(selection: section).environmentObject(model))
+        let host = NSHostingController(rootView: SettingsView(selection: section)
+            .environmentObject(SettingsModel(app: model))
+            .environmentObject(model))
         let window = NSWindow(contentViewController: host)
         window.title = "Pause Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
@@ -76,7 +79,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
     @State var selection: SettingsSection
 
     var body: some View {
@@ -112,7 +115,7 @@ struct SettingsView: View {
 // MARK: - Panes
 
 private struct GeneralPane: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
 
     var body: some View {
         Form {
@@ -158,7 +161,7 @@ private struct GeneralPane: View {
 }
 
 private struct BreaksPane: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
 
     var body: some View {
         Form {
@@ -205,7 +208,7 @@ private struct BreaksPane: View {
 }
 
 private struct WellnessPane: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
 
     var body: some View {
         Form {
@@ -263,13 +266,13 @@ private struct NudgeRow: View {
 }
 
 private struct SmartPausePane: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("Right now") {
-                    Text(currentState).foregroundStyle(.secondary)
+                    RightNowText()
                 }
             }
             Section {
@@ -303,8 +306,18 @@ private struct SmartPausePane: View {
         }
     }
 
+}
+
+/// The only part of Settings that follows the live status, so the rest doesn't redraw every few seconds.
+private struct RightNowText: View {
+    @EnvironmentObject var app: AppModel
+
+    var body: some View {
+        Text(currentState).foregroundStyle(.secondary)
+    }
+
     private var currentState: String {
-        switch model.status {
+        switch app.status {
         case let .smartPaused(reason, _, _): return reason.headline
         case .away: return "You're away"
         case .paused: return "Paused by you"
@@ -315,7 +328,7 @@ private struct SmartPausePane: View {
 }
 
 private struct AboutPane: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
     @State private var confirmReset = false
 
     var body: some View {
@@ -354,7 +367,7 @@ private struct AboutPane: View {
 
 /// Camera posture checks, kept to four rows.
 private struct PostureCoachSection: View {
-    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var model: SettingsModel
     @ObservedObject var coach: PostureCoach
 
     var body: some View {
@@ -386,7 +399,8 @@ private struct PostureCoachSection: View {
             }
             .disabled(!model.settings.postureCoachEnabled)
             HStack(spacing: 10) {
-                Text(status)
+                // "… 3m ago" stays fresh without redrawing the whole window.
+                TimelineView(.periodic(from: .now, by: 30)) { _ in Text(status) }
                     .foregroundStyle(coach.problem == nil ? Color.secondary : Color.orange)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -439,4 +453,35 @@ private struct PostureCoachSection: View {
         let distance = coach.lastDistance.map { " · \(Int($0.rounded())) cm" } ?? ""
         return "\(what)\(distance) · \(Format.compact(Date().timeIntervalSince(date))) ago"
     }
+}
+
+/// What Settings edits: a copy of the app's settings that only changes when the settings do,
+/// so the window isn't redrawn by every timer tick of the app model.
+@MainActor
+final class SettingsModel: ObservableObject {
+    let app: AppModel
+    @Published var settings: PauseSettings {
+        didSet { if app.settings != settings { app.settings = settings } }
+    }
+    private var cancellable: AnyCancellable?
+
+    init(app: AppModel) {
+        self.app = app
+        settings = app.settings
+        // Changes made elsewhere (menu, calibration) flow back in, after the app has stored them.
+        cancellable = app.$settings
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] new in
+                guard let self, self.settings != new else { return }
+                self.settings = new
+            }
+    }
+
+    var posture: PostureCoach { app.posture }
+    var postureCoachActive: Bool { settings.postureCoachEnabled && settings.postureBaseline != nil }
+    func previewNudge(_ kind: NudgeKind) { app.previewNudge(kind) }
+    func setPostureCoach(_ on: Bool) async { await app.setPostureCoach(on) }
+    func calibratePosture() async { await app.calibratePosture() }
+    func checkPosture() async { await app.checkPosture() }
+    func resetToday() { app.resetToday() }
 }

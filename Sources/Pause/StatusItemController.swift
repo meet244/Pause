@@ -112,6 +112,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             let host = NSHostingController(rootView: PopoverView().environmentObject(model))
             host.sizingOptions = [.preferredContentSize]
             popover.contentViewController = host
+            model.setWatching("popover", true)
             NSApp.activate(ignoringOtherApps: true)
             popover.animates = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -127,6 +128,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         popover.contentViewController = nil
+        model.setWatching("popover", false)
     }
 
     // MARK: - Right-click menu

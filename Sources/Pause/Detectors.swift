@@ -205,7 +205,8 @@ final class SmartPauseMonitor {
     private var ignoreCameraUntil = Date.distantPast
 
     func poll(settings: PauseSettings, now: Date = Date()) -> SmartPauseReason? {
-        guard now.timeIntervalSince(lastPoll) >= Self.pollInterval else { return reason }
+        // A little early is fine: with 5-second ticks a strict check would skip every other poll.
+        guard now.timeIntervalSince(lastPoll) >= Self.pollInterval - 1 else { return reason }
         lastPoll = now
         videoPlaying = Self.frontAppIsPlayingVideo()
         reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying,

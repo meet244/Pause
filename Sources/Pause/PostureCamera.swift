@@ -6,6 +6,8 @@ import PauseCore
 
 enum PostureCameraError: Error {
     case notAllowed, noCamera, nobodyFound, busy
+    /// Someone was there, but every frame had the head turned (looking at another screen).
+    case lookingAway
 }
 
 /// Turns the camera on for a moment (or, while you fix a really bad posture, keeps it on),
@@ -41,6 +43,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var analyseWarmUp = true
     private var frames = 0
     private var samples: [PostureMetrics] = []
+    private var rejected = 0
+    private var accept: @Sendable (PostureMetrics) -> Bool = { _ in true }
     private var continuation: CheckedContinuation<PostureMetrics, Error>?
     /// Bumped for every measurement, so an old measurement's time limit can't cut a new one short.
     private var measurementID = 0
@@ -56,7 +60,9 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     /// Measures your posture from a ~2 second look through the camera (after `warmUp`).
-    func measure(warmUp: TimeInterval = PostureCamera.warmUp, preview: Bool = true) async throws -> PostureMetrics {
+    /// `accept` drops frames that shouldn't count (head turned toward another screen).
+    func measure(warmUp: TimeInterval = PostureCamera.warmUp, preview: Bool = true,
+                 accept: @escaping @Sendable (PostureMetrics) -> Bool = { _ in true }) async throws -> PostureMetrics {
         guard Self.isAuthorized else { throw PostureCameraError.notAllowed }
         guard let device = Self.device else { throw PostureCameraError.noCamera }
 
@@ -72,6 +78,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 }
                 self.continuation = cont
                 self.samples = []
+                self.rejected = 0
+                self.accept = accept
                 self.warmUp = warmUp
                 self.analyseWarmUp = preview
                 self.measurementID += 1
@@ -126,7 +134,9 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 if elapsed >= Self.warmUp { DispatchQueue.main.async { live(metrics) } }
                 return
             }
-            if elapsed >= warmUp, let metrics { samples.append(metrics) }
+            if elapsed >= warmUp, let metrics {
+                if accept(metrics) { samples.append(metrics) } else { rejected += 1 }
+            }
         }
         if continuation != nil, elapsed >= warmUp + Self.window { finish() }
     }
@@ -169,7 +179,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         if let metrics = PostureMetrics.median(samples) {
             cont.resume(returning: metrics)
         } else {
-            cont.resume(throwing: PostureCameraError.nobodyFound)
+            cont.resume(throwing: rejected > 0 ? PostureCameraError.lookingAway : PostureCameraError.nobodyFound)
         }
     }
 
@@ -200,6 +210,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let aspect = Double(CVPixelBufferGetWidth(pixels)) / Double(max(1, CVPixelBufferGetHeight(pixels)))
         var eyes: [Point2] = []
         var shoulders: [Point2] = []
+        var nose: Point2?
         if let pose = body.results?.first, let points = try? pose.recognizedPoints(.all) {
             func point(_ joint: VNHumanBodyPoseObservation.JointName) -> Point2? {
                 guard let p = points[joint], p.confidence > 0.3 else { return nil }
@@ -207,6 +218,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             }
             eyes = [point(.leftEye), point(.rightEye)].compactMap { $0 }
             shoulders = [point(.leftShoulder), point(.rightShoulder)].compactMap { $0 }
+            nose = point(.nose)
         }
         if eyes.count < 2, let f = findFace().results?.first, let landmarks = f.landmarks,
            let l = landmarks.leftPupil?.normalizedPoints.first, let r = landmarks.rightPupil?.normalizedPoints.first {
@@ -221,7 +233,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let e = eyes.sorted { $0.x < $1.x }
         let s = shoulders.count == 2 ? shoulders.sorted { $0.x < $1.x } : []
         return PostureSample(leftEye: e[0], rightEye: e[1], leftShoulder: s.first, rightShoulder: s.last,
-                             aspect: aspect, horizontalFOV: assumedHorizontalFOV)
+                             aspect: aspect, horizontalFOV: assumedHorizontalFOV, nose: nose)
     }
 }
 
@@ -246,6 +258,8 @@ final class PostureCoach: ObservableObject {
     @Published var problem: String?
     /// The last check or calibration found nobody in front of the camera.
     private(set) var lastFoundNobody = false
+    /// The last check only saw you looking at another screen.
+    private(set) var lastLookedAway = false
 
     // Correction panel state.
     @Published private(set) var liveVerdict: PostureVerdict?
@@ -305,11 +319,14 @@ final class PostureCoach: ObservableObject {
     func check(baseline: PostureMetrics, sensitivity: PostureSensitivity,
                minDistance: Double?) async -> PostureVerdict? {
         lastFoundNobody = false
+        lastLookedAway = false
         guard activity == .idle else { return nil }
         activity = .checking
         defer { if activity == .checking { activity = .idle } }
         // Checks are silent: no window while measuring, and nothing at all when posture is good.
-        guard let metrics = await measure(warmUp: PostureCamera.warmUp, showPreview: false) else {
+        // Frames with the head turned (another monitor) say nothing about posture: leave them out.
+        let accept: @Sendable (PostureMetrics) -> Bool = { !PostureEvaluator.isTurnedAway($0, baseline: baseline) }
+        guard let metrics = await measure(warmUp: PostureCamera.warmUp, showPreview: false, accept: accept) else {
             session = nil
             liveSample = nil
             return nil
@@ -342,7 +359,8 @@ final class PostureCoach: ObservableObject {
         problem == nil ? "Couldn't measure" : "Couldn't see you"
     }
 
-    private func measure(warmUp: TimeInterval, showPreview: Bool) async -> PostureMetrics? {
+    private func measure(warmUp: TimeInterval, showPreview: Bool,
+                         accept: @escaping @Sendable (PostureMetrics) -> Bool = { _ in true }) async -> PostureMetrics? {
         willUseCamera?()
         result = nil
         liveSample = nil
@@ -350,13 +368,16 @@ final class PostureCoach: ObservableObject {
         lastFoundNobody = false
         defer { cameraOffAt = Date() }
         do {
-            let metrics = try await camera.measure(warmUp: warmUp, preview: showPreview)
+            let metrics = try await camera.measure(warmUp: warmUp, preview: showPreview, accept: accept)
             problem = nil
             return metrics
         } catch PostureCameraError.notAllowed {
             problem = "Camera access is off. Allow Pause in System Settings → Privacy & Security → Camera."
         } catch PostureCameraError.noCamera {
             problem = "Camera problem: no camera found, or another app is holding it."
+        } catch PostureCameraError.lookingAway {
+            lastLookedAway = true
+            problem = nil
         } catch PostureCameraError.nobodyFound {
             lastFoundNobody = true
             problem = "Couldn't see your eyes and shoulders. Sit in front of the camera with some light on your face."
@@ -420,6 +441,8 @@ final class PostureCoach: ObservableObject {
             return
         }
         lastSeen = Date()
+        // Glancing at another screen: you're still here, but this frame doesn't count.
+        if PostureEvaluator.isTurnedAway(metrics, baseline: baseline) { return }
         recent.append(metrics)
         if recent.count > 6 { recent.removeFirst() }
         guard let smoothed = PostureMetrics.median(recent) else { return }

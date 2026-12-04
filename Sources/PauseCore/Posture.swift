@@ -21,15 +21,18 @@ public struct PostureSample: Equatable, Sendable {
     public var aspect: Double
     /// The camera's horizontal view angle in degrees, needed to turn eye spacing into centimetres.
     public var horizontalFOV: Double?
+    /// Tip of the nose, when found: shows which way the head is turned.
+    public var nose: Point2?
 
     public init(leftEye: Point2, rightEye: Point2, leftShoulder: Point2?, rightShoulder: Point2?, aspect: Double,
-                horizontalFOV: Double? = nil) {
+                horizontalFOV: Double? = nil, nose: Point2? = nil) {
         self.leftEye = leftEye
         self.rightEye = rightEye
         self.leftShoulder = leftShoulder
         self.rightShoulder = rightShoulder
         self.aspect = aspect
         self.horizontalFOV = horizontalFOV
+        self.nose = nose
     }
 }
 
@@ -47,18 +50,22 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
     public var shoulderTilt: Double?
     /// Estimated distance from the camera (≈ the screen), in centimetres.
     public var distanceCm: Double?
+    /// How far the nose sits from the middle of the eyes, in eye spacings (0 = facing the camera).
+    /// Turning the head toward another screen moves it sideways.
+    public var turn: Double?
 
     /// Average distance between a grown-up's pupils.
     public static let averageEyeSpacingCm = 6.3
 
     public init(eyeY: Double, faceSize: Double, headTilt: Double, headHeight: Double?, shoulderTilt: Double?,
-                distanceCm: Double? = nil) {
+                distanceCm: Double? = nil, turn: Double? = nil) {
         self.eyeY = eyeY
         self.faceSize = faceSize
         self.headTilt = headTilt
         self.headHeight = headHeight
         self.shoulderTilt = shoulderTilt
         self.distanceCm = distanceCm
+        self.turn = turn
     }
 
     public init(sample s: PostureSample) {
@@ -75,6 +82,11 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
             distanceCm = Self.averageEyeSpacingCm * focal / faceSize
         } else {
             distanceCm = nil
+        }
+        if let nose = s.nose, eyeDX > 0 {
+            turn = (nose.x - eyeMid.x) * s.aspect / eyeDX
+        } else {
+            turn = nil
         }
         if let l = s.leftShoulder, let r = s.rightShoulder {
             let dx = (r.x - l.x) * s.aspect, dy = r.y - l.y
@@ -103,7 +115,8 @@ public struct PostureMetrics: Codable, Equatable, Sendable {
                               headTilt: mid(list.map(\.headTilt)),
                               headHeight: midOptional(list.map(\.headHeight)),
                               shoulderTilt: midOptional(list.map(\.shoulderTilt)),
-                              distanceCm: midOptional(list.map(\.distanceCm)))
+                              distanceCm: midOptional(list.map(\.distanceCm)),
+                              turn: midOptional(list.map(\.turn)))
     }
 }
 
@@ -179,6 +192,15 @@ public enum PostureEvaluator {
         return min(80, max(30, rounded))
     }
 
+    /// Head turned this much further than when you calibrated (in eye spacings, about 20°):
+    /// you're looking at another screen, and the frame says nothing about your posture.
+    static let turnLimit = 0.15
+
+    public static func isTurnedAway(_ m: PostureMetrics, baseline b: PostureMetrics) -> Bool {
+        guard let turn = m.turn else { return false }
+        return abs(turn - (b.turn ?? 0)) > turnLimit
+    }
+
     /// Any distance under the minimum counts as at least this bad, so it always opens the big panel.
     static let tooCloseFloor = 1.75
 
@@ -247,6 +269,11 @@ public struct PostureCheckClock {
 
     /// The last check found nobody: wait longer next time.
     public mutating func nobodySeen() { misses += 1 }
+
+    /// The last check caught you looking at another screen: try again in `seconds` of screen time.
+    public mutating func retry(in seconds: TimeInterval, intervalMinutes: Int) {
+        accumulated = max(0, TimeInterval(currentIntervalMinutes(base: intervalMinutes) * 60) - seconds)
+    }
 
     /// The last check saw you: back to the normal interval.
     public mutating func personSeen() { misses = 0 }

@@ -71,6 +71,8 @@ final class AppModel: ObservableObject {
     private let idle = IdleMonitor()
     private let smart = SmartPauseMonitor()
     private var timer: Timer?
+    private var started = false
+    private var watchers = Set<String>()
     private var lastSave = Date()
     /// What was last written to disk, so an unchanged minute isn't saved again.
     private var savedStats: StatsStore?
@@ -109,11 +111,27 @@ final class AppModel: ObservableObject {
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "Pause keeps the break timer on time")
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        started = true
+        scheduleNextTick()
+    }
+
+    /// Views that count up from the clock (the menu bar panel) ask for once-a-second ticks while open.
+    func setWatching(_ id: String, _ on: Bool) {
+        if on { watchers.insert(id) } else { watchers.remove(id) }
+        scheduleNextTick()
+    }
+
+    /// One-shot timer: once a second near a break or on one, every few seconds otherwise.
+    private func scheduleNextTick() {
+        guard started else { return }
+        timer?.invalidate()
+        let interval = TickPlan.interval(for: scheduler.status, warningSeconds: settings.warningSeconds,
+                                         watching: !watchers.isEmpty, now: Date())
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         // Generous tolerance lets macOS batch the wake-ups; countdowns redraw on their own exact seconds.
-        timer.tolerance = 0.5
+        timer.tolerance = interval >= TickPlan.slow ? 1 : 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -202,6 +220,7 @@ final class AppModel: ObservableObject {
             }
         }
         publish(now: now)
+        scheduleNextTick()
     }
 
     private func publish(now: Date = Date()) {
@@ -307,6 +326,8 @@ final class AppModel: ObservableObject {
         else {
             // Nobody in front of the camera: wait twice as long before the next check.
             if posture.lastFoundNobody { postureClock.nobodySeen() }
+            // Looking at another screen: try again in a minute.
+            if posture.lastLookedAway { postureClock.retry(in: 60, intervalMinutes: settings.postureCheckMinutes) }
             return
         }
         postureClock.personSeen()
@@ -318,6 +339,7 @@ final class AppModel: ObservableObject {
             playSound(Sounds.nudge)   // the correction panel is already up
         }
     }
+
 
     func openSettings() { onOpenSettings?() }
 
@@ -353,6 +375,7 @@ final class AppModel: ObservableObject {
         }
         scheduler.settings = settings
         smart.invalidate()
+        scheduleNextTick()
         if settings.launchAtLogin != old.launchAtLogin {
             do {
                 try LoginItem.set(settings.launchAtLogin)

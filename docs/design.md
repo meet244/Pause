@@ -301,3 +301,11 @@ These replace anything above that says otherwise.
   An unreadable stats file is moved aside, never overwritten.
 - **Security.** Hardened runtime with only the camera entitlement; one copy of Pause at a time;
   testing switches are read only from the command line.
+- **Timer.** One-shot ticks planned by `TickPlan`: once a second on a break, in the last minute
+  (or the warning, if longer) before one, and while the menu bar panel is open and you're away;
+  every 2 seconds while away; every 5 seconds otherwise. On-screen countdowns redraw themselves.
+- **Settings window** edits a settings-only copy (`SettingsModel`), so ticks don't redraw it; only
+  the "Right now" line follows the live status. Settings follows the system light/dark mode.
+- **Head turns.** Each frame records where the nose sits between the eyes. Frames turned more than
+  0.15 eye spacings (about 20°) from the calibrated pose are left out of checks and live correction.
+  A check that only saw a turned head tries again after a minute of screen time.
