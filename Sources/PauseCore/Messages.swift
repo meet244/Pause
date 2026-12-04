@@ -39,7 +39,6 @@ public enum Messages {
 
 
 
-    public static let welcomeBack = "Welcome back. Fresh start."
 
     public static func breakTitle(_ kind: BreakKind) -> String {
         breakTitle(kind, excluding: nil)

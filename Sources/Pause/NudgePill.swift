@@ -2,16 +2,11 @@ import AppKit
 import SwiftUI
 import PauseCore
 
-/// A small pill that slides in at the top for a few seconds (nudges, "welcome back").
+/// The blink, posture and water reminders that slide in at the top for a few seconds.
 @MainActor
 final class NudgePillController {
-    static let visibleFor: TimeInterval = 4
     private var panel: FloatingPanel?
     private var hideWork: DispatchWorkItem?
-
-    func show(symbol: String, text: String, color: Color = Theme.violet) {
-        present(NudgeView(symbol: symbol, text: text, color: color), for: Self.visibleFor)
-    }
 
     /// Slides any small view in at the top centre, then fades it out after `duration`.
     private func present<Content: View>(_ content: Content, for duration: TimeInterval) {
@@ -52,40 +47,6 @@ final class NudgePillController {
         case .posture: present(PostureNudgeView(), for: NudgeCard<EmptyView>.duration)
         case .water: present(WaterNudgeView(), for: NudgeCard<EmptyView>.duration)
         }
-    }
-}
-
-private struct NudgeView: View {
-    let symbol: String
-    let text: String
-    let color: Color
-    @State private var pulse = false
-
-    var body: some View {
-        HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 36, height: 36)
-                .overlay(
-                    Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .symbolEffect(.pulse, options: .repeating, isActive: pulse)
-                )
-            Text(text)
-                .font(Theme.rounded(15.5, .semibold))
-                .foregroundStyle(Theme.text)
-                .fixedSize()
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 20)
-        .padding(.vertical, 8)
-        .background(VisualEffect(material: .hudWindow))
-        .background(Color.black.opacity(0.2))
-        .clipShape(Capsule())
-        .overlay(Capsule().strokeBorder(Theme.stroke))
-        .environment(\.colorScheme, .dark)
-        .onAppear { pulse = true }
     }
 }
 

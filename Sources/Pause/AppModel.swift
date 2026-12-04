@@ -18,7 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         warning = WarningPanelController(model: model)
         overlay = BreakOverlayController(model: model)
         model.onNudge = { [pill] kind in pill.show(kind) }
-        model.onWelcomeBack = { [pill] in pill.show(symbol: "sun.max.fill", text: Messages.welcomeBack, color: Theme.gold) }
         settingsWindow = SettingsWindowController(model: model)
         model.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         welcome = WelcomeWindowController(model: model)
@@ -59,7 +58,6 @@ final class AppModel: ObservableObject {
 
     /// UI hooks, set by the window controllers.
     var onNudge: ((NudgeKind) -> Void)?
-    var onWelcomeBack: (() -> Void)?
 
     /// Camera posture checks.
     let posture = PostureCoach()
@@ -211,7 +209,6 @@ final class AppModel: ObservableObject {
                         $0.recordStretch(stretch, interval: settings.workInterval)
                     }
                     nudges.resetAll()
-                    onWelcomeBack?()
                 }
             case .newDay:
                 stats.prune(keepingDays: 30, now: now)
