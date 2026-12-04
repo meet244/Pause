@@ -309,3 +309,7 @@ These replace anything above that says otherwise.
 - **Head turns.** Each frame records where the nose sits between the eyes. Frames turned more than
   0.15 eye spacings (about 20°) from the calibrated pose are left out of checks and live correction.
   A check that only saw a turned head tries again after a minute of screen time.
+- **Microphone = call, only when it's really a call.** System services (anything under /System,
+  /usr…, or whose path can't be read — e.g. `historicalaudiod`, Siri) never count; FaceTime does.
+  An app's mic use counts only after a minute of steady use, so dictation and voice apps don't
+  start a "meeting". The camera still counts at once.

@@ -38,7 +38,51 @@ public enum DetectionRules {
         }
     }
 
+    /// Only apps count as recording: system services (Siri, audio history, dictation…) live under these
+    /// folders and keep the mic open on their own. FaceTime, in /System/Applications, still counts.
+    /// An unreadable path is a system service too.
+    public static func isAppRecording(executablePath path: String?, name: String) -> Bool {
+        guard let path, !path.isEmpty else { return false }
+        if path.hasPrefix("/System/Applications/") { return true }
+        let systemFolders = ["/System/", "/usr/", "/Library/Apple/", "/sbin/", "/bin/"]
+        if systemFolders.contains(where: path.hasPrefix) { return false }
+        return !ignoredMicProcesses.contains(name)
+    }
+
+    public static let ignoredMicProcesses: Set<String> = [
+        "corespeechd", "corespeechd_system", "assistantd", "Siri", "SiriNCService", "coreaudiod",
+        "localspeechrecognition", "historicalaudiod", "DictationIM", "VoiceOver", "heard", "Pause",
+    ]
+
     public static func isScreenSharing(runningProcessNames: Set<String>) -> Bool {
         !runningProcessNames.isDisjoint(with: screenShareProcesses)
+    }
+}
+
+/// The microphone only means a call once it has stayed on for a while:
+/// dictation and voice apps open it for a few seconds, calls keep it open.
+public struct MicSteadiness: Sendable {
+    /// On this long (with gaps no longer than `allowedGap`) before it counts as a call.
+    public static let required: TimeInterval = 60
+    public static let allowedGap: TimeInterval = 12
+
+    private var onSince: Date?
+    private var lastOn: Date?
+
+    public init() {}
+
+    public mutating func update(micOn: Bool, now: Date) -> Bool {
+        if micOn {
+            if let last = lastOn, now.timeIntervalSince(last) > Self.allowedGap { onSince = nil }
+            if onSince == nil { onSince = now }
+            lastOn = now
+        } else if let last = lastOn, now.timeIntervalSince(last) > Self.allowedGap {
+            onSince = nil
+            lastOn = nil
+        }
+        guard let since = onSince, let last = lastOn, now.timeIntervalSince(last) <= Self.allowedGap else {
+            return false
+        }
+        return now.timeIntervalSince(since) >= Self.required
     }
 }

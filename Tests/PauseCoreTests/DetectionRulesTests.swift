@@ -37,3 +37,39 @@ final class DetectionRulesTests: XCTestCase {
         XCTAssertFalse(DetectionRules.isVideoPlaying(a, frontmostPID: 11, ownPID: 99))
     }
 }
+
+final class MicRulesTests: XCTestCase {
+    func testSystemServicesNeverCountAsACall() {
+        XCTAssertFalse(DetectionRules.isAppRecording(executablePath: "/usr/libexec/historicalaudiod", name: "historicalaudiod"))
+        XCTAssertFalse(DetectionRules.isAppRecording(
+            executablePath: "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", name: "corespeechd"))
+        XCTAssertFalse(DetectionRules.isAppRecording(executablePath: nil, name: ""))
+        XCTAssertTrue(DetectionRules.isAppRecording(
+            executablePath: "/System/Applications/FaceTime.app/Contents/MacOS/FaceTime", name: "FaceTime"))
+        XCTAssertTrue(DetectionRules.isAppRecording(
+            executablePath: "/Applications/zoom.us.app/Contents/MacOS/zoom.us", name: "zoom.us"))
+    }
+
+    func testShortMicUseIsNotACall() {
+        var mic = MicSteadiness()
+        let t = Date(timeIntervalSince1970: 0)
+        for s in stride(from: 0, through: 30, by: 5) {
+            XCTAssertFalse(mic.update(micOn: true, now: t.addingTimeInterval(TimeInterval(s))))
+        }
+        XCTAssertFalse(mic.update(micOn: false, now: t.addingTimeInterval(50)))
+        XCTAssertFalse(mic.update(micOn: true, now: t.addingTimeInterval(55)))
+        XCTAssertFalse(mic.update(micOn: true, now: t.addingTimeInterval(100)))
+    }
+
+    func testMicOnForAMinuteIsACall() {
+        var mic = MicSteadiness()
+        let t = Date(timeIntervalSince1970: 0)
+        var last = false
+        for s in stride(from: 0, through: 60, by: 5) { last = mic.update(micOn: true, now: t.addingTimeInterval(TimeInterval(s))) }
+        XCTAssertTrue(last)
+        // One missed poll doesn't end the call...
+        XCTAssertTrue(mic.update(micOn: false, now: t.addingTimeInterval(65)))
+        // ...but a long silence does.
+        XCTAssertFalse(mic.update(micOn: false, now: t.addingTimeInterval(80)))
+    }
+}

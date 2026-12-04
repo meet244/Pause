@@ -78,12 +78,6 @@ enum MeetingDetector {
         }
     }
 
-    /// System helpers that keep the microphone open without anyone being on a call ("Hey Siri", dictation…).
-    static let ignoredMicProcesses: Set<String> = [
-        "corespeechd", "assistantd", "Siri", "SiriNCService", "coreaudiod", "localspeechrecognition",
-        "DictationIM", "VoiceOver", "heard", "Pause",
-    ]
-
     /// Whether an app is recording from a microphone. Asks per app (macOS 14.2+), so music playing
     /// through a headset with a mic doesn't count; older macOS falls back to "any input device running".
     static func micInUse() -> Bool {
@@ -105,6 +99,7 @@ enum MeetingDetector {
                                          &processes) == 0 else { return false }
         let own = getpid()
         var name = [CChar](repeating: 0, count: 256)
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         return processes.contains { process in
             var running: UInt32 = 0
             var runningSize = UInt32(MemoryLayout<UInt32>.size)
@@ -122,8 +117,11 @@ enum MeetingDetector {
                 mElement: kAudioObjectPropertyElementMain)
             guard AudioObjectGetPropertyData(process, &pidAddress, 0, nil, &pidSize, &pid) == 0,
                   pid > 0, pid != own else { return false }
-            guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return true }
-            return !ignoredMicProcesses.contains(String(cString: name))
+            // System services (and anything whose path can't be read) never count as a call.
+            let pathOK = proc_pidpath(pid, &path, UInt32(path.count)) > 0
+            let nameOK = proc_name(pid, &name, UInt32(name.count)) > 0
+            return DetectionRules.isAppRecording(executablePath: pathOK ? String(cString: path) : nil,
+                                                 name: nameOK ? String(cString: name) : "")
         }
     }
 
@@ -203,13 +201,17 @@ final class SmartPauseMonitor {
     private var lastPoll = Date.distantPast
     /// Pause's own posture check uses the camera briefly; that isn't a meeting.
     private var ignoreCameraUntil = Date.distantPast
+    /// A short burst of mic use (dictation, voice apps) isn't a call.
+    private var mic = MicSteadiness()
 
     func poll(settings: PauseSettings, now: Date = Date()) -> SmartPauseReason? {
         // A little early is fine: with 5-second ticks a strict check would skip every other poll.
         guard now.timeIntervalSince(lastPoll) >= Self.pollInterval - 1 else { return reason }
         lastPoll = now
         videoPlaying = Self.frontAppIsPlayingVideo()
-        reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying,
+        let micOn = settings.pauseForMeetings && settings.meetingTrigger == .cameraOrMic && MeetingDetector.micInUse()
+        let micCall = mic.update(micOn: micOn, now: now)
+        reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying, micCall: micCall,
                                     ignoreCamera: now < ignoreCameraUntil)
         return reason
     }
@@ -227,11 +229,12 @@ final class SmartPauseMonitor {
                                       ownPID: getpid())
     }
 
-    static func currentReason(settings: PauseSettings, videoPlaying: Bool? = nil,
+    /// `micCall`: the mic has been on long enough to be a call (nil = just check whether it's on now).
+    static func currentReason(settings: PauseSettings, videoPlaying: Bool? = nil, micCall: Bool? = nil,
                               ignoreCamera: Bool = false) -> SmartPauseReason? {
         if settings.pauseForMeetings {
             if !ignoreCamera, MeetingDetector.cameraInUse() { return .meeting }
-            if settings.meetingTrigger == .cameraOrMic, MeetingDetector.micInUse() { return .meeting }
+            if settings.meetingTrigger == .cameraOrMic, micCall ?? MeetingDetector.micInUse() { return .meeting }
         }
         if settings.pauseForScreenSharing,
            DetectionRules.isScreenSharing(runningProcessNames: ScreenShareDetector.runningProcessNames()) {
