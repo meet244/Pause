@@ -24,27 +24,15 @@ func render(_ size: Int) -> Data {
     shape.fill()
     NSGraphicsContext.restoreGraphicsState()
 
-    // Dusk sky: deep indigo at the top, warm sunset at the horizon.
-    NSGradient(colors: [
-        NSColor(srgbRed: 0.98, green: 0.62, blue: 0.33, alpha: 1),
-        NSColor(srgbRed: 0.93, green: 0.36, blue: 0.55, alpha: 1),
-        NSColor(srgbRed: 0.42, green: 0.30, blue: 0.86, alpha: 1),
-        NSColor(srgbRed: 0.16, green: 0.14, blue: 0.42, alpha: 1),
-    ], atLocations: [0, 0.35, 0.72, 1], colorSpace: .sRGB)!.draw(in: shape, angle: 90)
+    // One flat colour, nothing else: Pause's violet.
+    NSColor(srgbRed: 0.45, green: 0.36, blue: 0.95, alpha: 1).setFill()
+    shape.fill()
 
-    // Soft glow behind the symbol.
-    NSGraphicsContext.saveGraphicsState()
-    shape.addClip()
-    let glow = NSGradient(colors: [NSColor.white.withAlphaComponent(0.28), NSColor.white.withAlphaComponent(0)])!
-    glow.draw(fromCenter: NSPoint(x: 512 * s, y: 470 * s), radius: 0,
-              toCenter: NSPoint(x: 512 * s, y: 470 * s), radius: 380 * s, options: [])
-    NSGraphicsContext.restoreGraphicsState()
-
-    let config = NSImage.SymbolConfiguration(pointSize: 360 * s, weight: .semibold)
+    let config = NSImage.SymbolConfiguration(pointSize: 340 * s, weight: .medium)
         .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
     if let eye = NSImage(systemSymbolName: "eye", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
         let w = eye.size.width, h = eye.size.height
-        eye.draw(in: NSRect(x: 512 * s - w / 2, y: 500 * s - h / 2, width: w, height: h))
+        eye.draw(in: NSRect(x: 512 * s - w / 2, y: 512 * s - h / 2, width: w, height: h))
     }
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

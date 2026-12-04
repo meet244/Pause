@@ -17,10 +17,6 @@ enum Theme {
     static let sky = Color(red: 0.35, green: 0.62, blue: 0.98)
     static let mint = Color(red: 0.36, green: 0.82, blue: 0.62)
 
-    static let sunset = LinearGradient(
-        colors: [Color(red: 0.98, green: 0.62, blue: 0.33), Color(red: 0.93, green: 0.36, blue: 0.55),
-                 Color(red: 0.42, green: 0.30, blue: 0.86)],
-        startPoint: .bottomLeading, endPoint: .topTrailing)
 
     static func rounded(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .rounded)
@@ -60,16 +56,16 @@ struct IconTile: View {
     }
 }
 
-/// The app icon drawn in SwiftUI (used in pop-ups).
+/// The app icon drawn in SwiftUI (Welcome, About): one flat violet with a white eye.
 struct AppGlyph: View {
+    static let color = Color(red: 0.45, green: 0.36, blue: 0.95)
     var size: CGFloat = 44
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-            .fill(Theme.sunset)
+        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            .fill(Self.color)
             .frame(width: size, height: size)
-            .overlay(Image(systemName: "eye").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white))
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            .overlay(Image(systemName: "eye").font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(.white))
     }
 }
 
