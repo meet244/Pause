@@ -2,53 +2,103 @@ import AppKit
 import SwiftUI
 import PauseCore
 
-/// A floating panel that takes key focus (without activating Pause), so Esc reaches it.
-final class KeyPanel: FloatingPanel {
+/// A full-screen window over everything (like the break screen) that takes key focus, so Esc reaches it.
+final class CorrectionWindow: NSWindow {
     var onCancel: (() -> Void)?
+
+    init(screen: NSScreen) {
+        super.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        level = .screenSaver
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isReleasedWhenClosed = false
+        setFrame(screen.frame, display: false)
+    }
+
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 }
 
-/// The big panel that grows out of the camera notch when posture or distance is off.
+/// Posture correction blocks every screen, like a break, until posture is fixed, Later is pressed,
+/// you walk away, or it gives up after 90 seconds.
 @MainActor
 final class CorrectionPanelController {
-    private var panel: KeyPanel?
+    private var windows: [CorrectionWindow] = []
+    /// The app you were using; it gets focus back afterwards.
+    private var previousApp: NSRunningApplication?
 
     func show(coach: PostureCoach) {
-        guard panel == nil else { return }
+        guard windows.isEmpty else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.processIdentifier == getpid() ? nil : front
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
-        let visible = screen.visibleFrame
-        // Covers well over half the screen, hanging from the top centre (the notch).
-        let size = CGSize(width: max(640, visible.width * 0.62), height: max(460, visible.height * 0.7))
-        let panel = KeyPanel(level: .statusBar)
-        panel.hasShadow = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.onCancel = { [weak coach] in MainActor.assumeIsolated { coach?.later() } }
-        panel.contentView = NSHostingView(rootView: CorrectionView(coach: coach))
-        panel.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 6,
-                              width: size.width, height: size.height), display: true)
+        let main = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
         coach.panelVisible = false
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        self.panel = panel
+        for screen in NSScreen.screens {
+            let window = CorrectionWindow(screen: screen)
+            window.onCancel = { [weak coach] in MainActor.assumeIsolated { coach?.later() } }
+            window.contentView = NSHostingView(rootView: CorrectionScreen(coach: coach, showsCard: screen == main))
+            window.orderFrontRegardless()
+            windows.append(window)
+            if screen == main { window.makeKey() }
+        }
+        NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { coach.panelVisible = true }
         }
     }
 
-    /// Shrinks the panel back up into the notch, then removes it.
+    /// Shrinks the card back up into the notch and fades the screens, then removes them.
     func dismiss(coach: PostureCoach, completion: @escaping () -> Void) {
-        guard let panel else {
+        guard !windows.isEmpty else {
             completion()
             return
         }
-        self.panel = nil
+        let closing = windows
+        windows = []
+        let returnTo = previousApp
+        previousApp = nil
         withAnimation(.easeIn(duration: 0.4)) { coach.panelVisible = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            panel.orderOut(nil)
+            closing.forEach { $0.orderOut(nil) }
+            returnTo?.activate()
             completion()
         }
+    }
+}
+
+/// One screen of the correction: blurred backdrop, the card (on the screen you're using), and Later.
+struct CorrectionScreen: View {
+    @ObservedObject var coach: PostureCoach
+    let showsCard: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                VisualEffect(material: .fullScreenUI, blending: .behindWindow)
+                Color.black.opacity(0.4)
+                if showsCard {
+                    CorrectionView(coach: coach)
+                        .frame(width: max(640, geo.size.width * 0.62), height: max(460, geo.size.height * 0.72))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                // Always a way out, in case something's off (then fix it or recalibrate in Settings).
+                if !coach.correctionDone {
+                    Button("Later") { coach.later() }
+                        .buttonStyle(HoverPillButtonStyle(height: 36, outlined: true))
+                        .keyboardShortcut(.cancelAction)
+                        .padding(.top, 28)
+                        .padding(.trailing, 28)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .opacity(coach.panelVisible ? 1 : 0)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -103,14 +153,6 @@ struct CorrectionView: View {
         .background(Color.black.opacity(0.3))
         .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).strokeBorder(Theme.stroke))
-        .overlay(alignment: .topTrailing) {
-            if !coach.correctionDone {
-                Button("Later") { coach.later() }
-                    .buttonStyle(HoverPillButtonStyle(height: 34, outlined: true))
-                    .keyboardShortcut(.cancelAction)
-                    .padding(16)
-            }
-        }
         .scaleEffect(coach.panelVisible || reduceMotion ? 1 : 0.08, anchor: .top)
         .opacity(coach.panelVisible ? 1 : 0)
         .environment(\.colorScheme, .dark)
