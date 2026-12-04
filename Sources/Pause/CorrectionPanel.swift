@@ -122,15 +122,21 @@ struct CorrectionView: View {
     private var meter: some View {
         HStack(spacing: 16) {
             if let distance = coach.liveDistance, let minimum = coach.minDistance {
+                // Too close: red, with the distance to aim for. Far enough: plain white.
+                let tooClose = distance < minimum
                 VStack(alignment: .leading, spacing: 1) {
                     RollingText(text: "\(Int(distance.rounded())) cm",
                                 font: .system(size: 22, weight: .semibold, design: .rounded),
-                                color: distance >= minimum ? Theme.mint : Theme.gold)
-                    Text("aim for \(Int(minimum))+ cm")
-                        .font(Theme.rounded(12))
-                        .foregroundStyle(Theme.tertiary)
+                                color: tooClose ? Theme.red : Theme.text)
+                    if tooClose {
+                        Text("aim for \(Int(minimum))+ cm")
+                            .font(Theme.rounded(12))
+                            .foregroundStyle(Theme.tertiary)
+                            .transition(.opacity)
+                    }
                 }
                 .fixedSize()
+                .animation(.easeOut(duration: 0.2), value: tooClose)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {

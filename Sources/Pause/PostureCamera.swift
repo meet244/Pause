@@ -44,6 +44,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var frames = 0
     private var samples: [PostureMetrics] = []
     private var rejected = 0
+    /// Anyone whose eyes are closer together than this in the picture is far behind you: ignored. 0 = off.
+    private var minimumFaceSize = 0.0
     private var accept: @Sendable (PostureMetrics) -> Bool = { _ in true }
     private var continuation: CheckedContinuation<PostureMetrics, Error>?
     /// Bumped for every measurement, so an old measurement's time limit can't cut a new one short.
@@ -93,6 +95,11 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
+    /// Ignore people far behind where you sat at calibration (smaller than `faceSize` in the picture).
+    func ignorePeople(smallerThan faceSize: Double) {
+        frameQueue.async { self.minimumFaceSize = faceSize }
+    }
+
     /// Keeps the camera on, reporting every few frames, until `stopLive()`.
     /// `failed` runs on the main thread if the camera couldn't start.
     func startLive(_ handler: @escaping (PostureMetrics?) -> Void, failed: @escaping @Sendable () -> Void) throws {
@@ -126,7 +133,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         // During a silent check, frames before the warm-up ends would be thrown away: don't analyse them.
         let warming = liveHandler == nil && !analyseWarmUp && elapsed < warmUp
         if !warming, frames % every == 1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) {
-            let sample = analyse(pixels)
+            var sample = analyse(pixels)
+            if let s = sample, minimumFaceSize > 0, PostureMetrics(sample: s).faceSize < minimumFaceSize { sample = nil }
             let onSample = self.onSample
             DispatchQueue.main.async { onSample?(sample) }
             let metrics = sample.map(PostureMetrics.init(sample:))
@@ -211,7 +219,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         var eyes: [Point2] = []
         var shoulders: [Point2] = []
         var nose: Point2?
-        if let pose = body.results?.first, let points = try? pose.recognizedPoints(.all) {
+        // Several people in view: you're the biggest (closest) one, not someone walking past behind you.
+        if let points = closestPerson(in: body.results ?? [], aspect: aspect) {
             func point(_ joint: VNHumanBodyPoseObservation.JointName) -> Point2? {
                 guard let p = points[joint], p.confidence > 0.3 else { return nil }
                 return Point2(x: Double(p.location.x), y: Double(p.location.y))
@@ -220,7 +229,9 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             shoulders = [point(.leftShoulder), point(.rightShoulder)].compactMap { $0 }
             nose = point(.nose)
         }
-        if eyes.count < 2, let f = findFace().results?.first, let landmarks = f.landmarks,
+        if eyes.count < 2,
+           let f = findFace().results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
+           let landmarks = f.landmarks,
            let l = landmarks.leftPupil?.normalizedPoints.first, let r = landmarks.rightPupil?.normalizedPoints.first {
             let box = f.boundingBox
             func toImage(_ p: CGPoint) -> Point2 {
@@ -234,6 +245,24 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let s = shoulders.count == 2 ? shoulders.sorted { $0.x < $1.x } : []
         return PostureSample(leftEye: e[0], rightEye: e[1], leftShoulder: s.first, rightShoulder: s.last,
                              aspect: aspect, horizontalFOV: assumedHorizontalFOV, nose: nose)
+    }
+
+    /// The pose with the biggest head (eye spacing, or shoulder width scaled to it).
+    private static func closestPerson(in poses: [VNHumanBodyPoseObservation],
+                                      aspect: Double) -> [VNHumanBodyPoseObservation.JointName: VNRecognizedPoint]? {
+        var best: (size: Double, points: [VNHumanBodyPoseObservation.JointName: VNRecognizedPoint])?
+        for pose in poses {
+            guard let points = try? pose.recognizedPoints(.all) else { continue }
+            func spread(_ a: VNHumanBodyPoseObservation.JointName, _ b: VNHumanBodyPoseObservation.JointName) -> Double? {
+                guard let p = points[a], let q = points[b], p.confidence > 0.3, q.confidence > 0.3 else { return nil }
+                return hypot(Double(q.location.x - p.location.x) * aspect, Double(q.location.y - p.location.y))
+            }
+            // Eyes ≈ 6 cm apart, shoulders ≈ 40 cm: compare people on the same scale.
+            guard let size = spread(.leftEye, .rightEye) ?? spread(.leftShoulder, .rightShoulder).map({ $0 * 0.16 })
+            else { continue }
+            if size > (best?.size ?? 0) { best = (size, points) }
+        }
+        return best?.points
     }
 }
 
@@ -309,6 +338,7 @@ final class PostureCoach: ObservableObject {
         guard activity == .idle else { return nil }
         activity = .calibrating
         defer { activity = .idle }
+        camera.ignorePeople(smallerThan: 0)
         countdownEnds = Date().addingTimeInterval(PostureCamera.calibrationLeadIn)
         let metrics = await measure(warmUp: PostureCamera.calibrationLeadIn, showPreview: true)
         countdownEnds = nil
@@ -325,6 +355,8 @@ final class PostureCoach: ObservableObject {
         defer { if activity == .checking { activity = .idle } }
         // Checks are silent: no window while measuring, and nothing at all when posture is good.
         // Frames with the head turned (another monitor) say nothing about posture: leave them out.
+        // Someone more than twice as far away as you sat at calibration is in the background, not you.
+        camera.ignorePeople(smallerThan: baseline.faceSize * 0.5)
         let accept: @Sendable (PostureMetrics) -> Bool = { !PostureEvaluator.isTurnedAway($0, baseline: baseline) }
         guard let metrics = await measure(warmUp: PostureCamera.warmUp, showPreview: false, accept: accept) else {
             session = nil
@@ -395,6 +427,7 @@ final class PostureCoach: ObservableObject {
         guard activity == .idle else { return }
         activity = .correcting
         correctionID += 1
+        camera.ignorePeople(smallerThan: baseline.faceSize * 0.5)
         let id = correctionID
         self.minDistance = minDistance
         liveVerdict = first

@@ -16,6 +16,7 @@ enum Theme {
     static let violet = Color(red: 0.55, green: 0.42, blue: 0.98)
     static let sky = Color(red: 0.35, green: 0.62, blue: 0.98)
     static let mint = Color(red: 0.36, green: 0.82, blue: 0.62)
+    static let red = Color(red: 1.0, green: 0.38, blue: 0.38)
 
 
     static func rounded(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
