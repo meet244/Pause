@@ -62,6 +62,8 @@ final class AppModel: ObservableObject {
     /// Camera posture checks.
     let posture = PostureCoach()
     private var postureClock = PostureCheckClock()
+    /// The "check due, waiting" reason is logged once per wait.
+    private var loggedCheckWait = false
     var onOpenSettings: (() -> Void)?
 
     private var scheduler: BreakScheduler
@@ -173,8 +175,19 @@ final class AppModel: ObservableObject {
         }
         let checkAllowed = postureCoachActive && scheduler.nudgesAllowed && reason == nil
             && posture.activity == .idle && input.idleSeconds < 30
+        if postureCoachActive, !checkAllowed, !loggedCheckWait,
+           postureClock.secondsUntilNext(intervalMinutes: settings.postureCheckMinutes) <= Int(active) {
+            loggedCheckWait = true
+            let why = reason != nil ? "on hold (\(reason!.rawValue))"
+                : posture.activity != .idle ? "camera busy"
+                : input.idleSeconds >= 30 ? "no keyboard or mouse in the last 30 s"
+                : "a break is close or on"
+            PauseLog.write("posture: check due, waiting: \(why)")
+        }
         if postureClock.tick(activeSeconds: active, intervalMinutes: settings.postureCheckMinutes,
                              allowed: checkAllowed) {
+            loggedCheckWait = false
+            PauseLog.write("posture: check starting")
             Task { await checkPosture() }
         }
         process(events, now: now)
@@ -316,17 +329,39 @@ final class AppModel: ObservableObject {
         }
         // Don't take the camera from a call, and don't put a live mirror on a call that might be sharing the screen.
         // (A camera light from Pause's own check a moment ago doesn't count.)
-        guard posture.cameraRecentlyOurs || !MeetingDetector.cameraInUse(), !MeetingDetector.micInUse() else { return }
+        if !posture.cameraRecentlyOurs, MeetingDetector.cameraInUse() {
+            PauseLog.write("posture: skipped, another app is using the camera")
+            return
+        }
+        if MeetingDetector.micInUse() {
+            PauseLog.write("posture: skipped, an app is recording from the microphone")
+            return
+        }
         let minDistance = settings.checkScreenDistance ? Double(settings.minScreenDistanceCm) : nil
         guard let verdict = await posture.check(baseline: baseline, sensitivity: settings.postureSensitivity,
                                                 minDistance: minDistance)
         else {
-            // Nobody in front of the camera: wait twice as long before the next check.
-            if posture.lastFoundNobody { postureClock.nobodySeen() }
-            // Looking at another screen: try again in a minute.
-            if posture.lastLookedAway { postureClock.retry(in: 60, intervalMinutes: settings.postureCheckMinutes) }
+            if posture.lastFoundNobody {
+                // Typing or moving the mouse means you're here: the camera just missed you, so try again soon.
+                // Only an untouched Mac backs off (twice as long each time).
+                if idle.idleSeconds < 10 {
+                    postureClock.retry(in: 60, intervalMinutes: settings.postureCheckMinutes)
+                    PauseLog.write("posture: couldn't see you (you're active), trying again in 1 min")
+                } else {
+                    postureClock.nobodySeen()
+                    PauseLog.write("posture: nobody in view, next check in "
+                        + "\(postureClock.currentIntervalMinutes(base: settings.postureCheckMinutes)) min")
+                }
+            } else if posture.lastLookedAway {
+                postureClock.retry(in: 60, intervalMinutes: settings.postureCheckMinutes)
+                PauseLog.write("posture: looking at another screen, trying again in 1 min")
+            } else {
+                PauseLog.write("posture: no result (\(posture.problem ?? "camera busy"))")
+            }
             return
         }
+        PauseLog.write("posture: \(verdict.isGood ? "good" : "needs fixing: " + verdict.issues.map(\.rawValue).joined(separator: ", "))"
+            + (posture.lastDistance.map { ", \(Int($0)) cm" } ?? ""))
         postureClock.personSeen()
         stats.modify(on: Date()) {
             $0.postureChecks += 1

@@ -196,9 +196,10 @@ public enum PostureEvaluator {
     /// you're looking at another screen, and the frame says nothing about your posture.
     static let turnLimit = 0.15
 
+    /// Needs a calibration that recorded the head's direction; older ones can't tell, so nothing is left out.
     public static func isTurnedAway(_ m: PostureMetrics, baseline b: PostureMetrics) -> Bool {
-        guard let turn = m.turn else { return false }
-        return abs(turn - (b.turn ?? 0)) > turnLimit
+        guard let turn = m.turn, let base = b.turn else { return false }
+        return abs(turn - base) > turnLimit
     }
 
     /// Any distance under the minimum counts as at least this bad, so it always opens the big panel.

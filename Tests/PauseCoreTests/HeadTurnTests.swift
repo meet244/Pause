@@ -28,6 +28,11 @@ final class HeadTurnTests: XCTestCase {
         XCTAssertFalse(PostureEvaluator.isTurnedAway(PostureMetrics(sample: sample(noseX: nil)), baseline: baseline))
     }
 
+    func testOldCalibrationLeavesNothingOut() {
+        let old = PostureMetrics(eyeY: 0.6, faceSize: 0.17, headTilt: 0, headHeight: nil, shoulderTilt: nil)
+        XCTAssertFalse(PostureEvaluator.isTurnedAway(PostureMetrics(sample: sample(noseX: 0.55)), baseline: old))
+    }
+
     func testOldBaselineWithoutTurnStillDecodes() throws {
         let old = #"{"eyeY":0.6,"faceSize":0.17,"headTilt":0}"#
         let m = try JSONDecoder().decode(PostureMetrics.self, from: Data(old.utf8))
