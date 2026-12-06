@@ -36,6 +36,41 @@ public struct PostureSample: Equatable, Sendable {
     }
 }
 
+/// Eyes, shoulders and nose can come from different detections (body pose, face landmarks)
+/// or from different people in the picture. These checks keep only the parts that belong to you.
+public enum PoseMatching {
+    /// Shoulder width is about 6 eye spacings; head turns and partial views stretch that, so allow a wide range.
+    static let shoulderToEyeRatio = 3.0...14.0
+
+    /// Whether these shoulders can belong to the person with these eyes:
+    /// the right size for that face, below the eyes, and roughly under the head.
+    public static func shouldersFit(leftEye: Point2, rightEye: Point2, leftShoulder: Point2, rightShoulder: Point2,
+                                    aspect: Double) -> Bool {
+        let eyes = spacing(leftEye, rightEye, aspect)
+        let width = spacing(leftShoulder, rightShoulder, aspect)
+        guard eyes > 0, width > 0, shoulderToEyeRatio.contains(width / eyes) else { return false }
+        let eyeMid = mid(leftEye, rightEye), shoulderMid = mid(leftShoulder, rightShoulder)
+        guard eyeMid.y - shoulderMid.y > eyes * 0.5 else { return false }
+        return abs(eyeMid.x - shoulderMid.x) * aspect <= width * 0.5
+    }
+
+    /// Whether a nose belongs to the face with these eyes: close to and a little below them.
+    public static func noseFits(_ nose: Point2, leftEye: Point2, rightEye: Point2, aspect: Double) -> Bool {
+        let eyes = spacing(leftEye, rightEye, aspect)
+        let eyeMid = mid(leftEye, rightEye)
+        guard eyes > 0 else { return false }
+        return abs(nose.x - eyeMid.x) * aspect <= eyes * 1.2 && abs(nose.y - eyeMid.y) <= eyes * 1.5
+    }
+
+    private static func spacing(_ a: Point2, _ b: Point2, _ aspect: Double) -> Double {
+        hypot((b.x - a.x) * aspect, b.y - a.y)
+    }
+
+    private static func mid(_ a: Point2, _ b: Point2) -> Point2 {
+        Point2(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+}
+
 /// The few numbers a posture check compares. Nothing else from the camera is kept.
 public struct PostureMetrics: Codable, Equatable, Sendable {
     /// Height of the eyes in the frame (0 bottom … 1 top). Sinks when you slouch.

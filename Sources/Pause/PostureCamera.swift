@@ -195,7 +195,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private func analyse(_ pixels: CVPixelBuffer) -> PostureSample? {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
         try? handler.perform([bodyRequest])
-        return Self.sample(body: bodyRequest, pixels: pixels) {
+        return Self.sample(body: bodyRequest, pixels: pixels, minimumFaceSize: minimumFaceSize) {
             try? handler.perform([self.faceRequest])
             return self.faceRequest
         }
@@ -206,30 +206,37 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
         let body = VNDetectHumanBodyPoseRequest()
         try? handler.perform([body])
-        return sample(body: body, pixels: pixels) {
+        return sample(body: body, pixels: pixels, minimumFaceSize: 0) {
             let face = VNDetectFaceLandmarksRequest()
             try? handler.perform([face])
             return face
         }
     }
 
-    private static func sample(body: VNDetectHumanBodyPoseRequest, pixels: CVPixelBuffer,
+    private typealias Joints = [VNHumanBodyPoseObservation.JointName: VNRecognizedPoint]
+
+    /// Your eyes, then only the shoulders and nose that belong to that same face.
+    /// Close to the camera the body detector often misses you but still finds someone behind you;
+    /// their shoulders must never be paired with your eyes.
+    private static func sample(body: VNDetectHumanBodyPoseRequest, pixels: CVPixelBuffer, minimumFaceSize: Double,
                                face findFace: () -> VNDetectFaceLandmarksRequest) -> PostureSample? {
         let aspect = Double(CVPixelBufferGetWidth(pixels)) / Double(max(1, CVPixelBufferGetHeight(pixels)))
-        var eyes: [Point2] = []
-        var shoulders: [Point2] = []
-        var nose: Point2?
-        // Several people in view: you're the biggest (closest) one, not someone walking past behind you.
-        if let points = closestPerson(in: body.results ?? [], aspect: aspect) {
-            func point(_ joint: VNHumanBodyPoseObservation.JointName) -> Point2? {
-                guard let p = points[joint], p.confidence > 0.3 else { return nil }
-                return Point2(x: Double(p.location.x), y: Double(p.location.y))
-            }
-            eyes = [point(.leftEye), point(.rightEye)].compactMap { $0 }
-            shoulders = [point(.leftShoulder), point(.rightShoulder)].compactMap { $0 }
-            nose = point(.nose)
+        let poses = (body.results ?? []).compactMap { try? $0.recognizedPoints(.all) }
+        func point(_ joints: Joints, _ joint: VNHumanBodyPoseObservation.JointName) -> Point2? {
+            guard let p = joints[joint], p.confidence > 0.3 else { return nil }
+            return Point2(x: Double(p.location.x), y: Double(p.location.y))
         }
-        if eyes.count < 2,
+        func spacing(_ e: [Point2]) -> Double { hypot((e[1].x - e[0].x) * aspect, e[1].y - e[0].y) }
+
+        // Several people in view: you're the one with the biggest (closest) eyes.
+        var eyes = poses
+            .compactMap { joints -> [Point2]? in
+                guard let l = point(joints, .leftEye), let r = point(joints, .rightEye) else { return nil }
+                return [l, r]
+            }
+            .max { spacing($0) < spacing($1) } ?? []
+        // No eyes from the body detector, or only someone's far behind you: ask the face detector.
+        if eyes.count < 2 || spacing(eyes) < minimumFaceSize,
            let f = findFace().results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
            let landmarks = f.landmarks,
            let l = landmarks.leftPupil?.normalizedPoints.first, let r = landmarks.rightPupil?.normalizedPoints.first {
@@ -237,32 +244,30 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             func toImage(_ p: CGPoint) -> Point2 {
                 Point2(x: Double(box.minX + p.x * box.width), y: Double(box.minY + p.y * box.height))
             }
-            eyes = [toImage(l), toImage(r)]
+            let found = [toImage(l), toImage(r)]
+            if eyes.count < 2 || spacing(found) > spacing(eyes) { eyes = found }
         }
         guard eyes.count == 2 else { return nil }
         // Order left-to-right in the picture so angles mean the same thing on every frame.
         let e = eyes.sorted { $0.x < $1.x }
-        let s = shoulders.count == 2 ? shoulders.sorted { $0.x < $1.x } : []
-        return PostureSample(leftEye: e[0], rightEye: e[1], leftShoulder: s.first, rightShoulder: s.last,
-                             aspect: aspect, horizontalFOV: assumedHorizontalFOV, nose: nose)
-    }
 
-    /// The pose with the biggest head (eye spacing, or shoulder width scaled to it).
-    private static func closestPerson(in poses: [VNHumanBodyPoseObservation],
-                                      aspect: Double) -> [VNHumanBodyPoseObservation.JointName: VNRecognizedPoint]? {
-        var best: (size: Double, points: [VNHumanBodyPoseObservation.JointName: VNRecognizedPoint])?
-        for pose in poses {
-            guard let points = try? pose.recognizedPoints(.all) else { continue }
-            func spread(_ a: VNHumanBodyPoseObservation.JointName, _ b: VNHumanBodyPoseObservation.JointName) -> Double? {
-                guard let p = points[a], let q = points[b], p.confidence > 0.3, q.confidence > 0.3 else { return nil }
-                return hypot(Double(q.location.x - p.location.x) * aspect, Double(q.location.y - p.location.y))
+        // Shoulders: from whichever detected body fits this face (the widest, if more than one does).
+        let shoulders = poses
+            .compactMap { joints -> [Point2]? in
+                guard let a = point(joints, .leftShoulder), let b = point(joints, .rightShoulder) else { return nil }
+                let s = [a, b].sorted { $0.x < $1.x }
+                return PoseMatching.shouldersFit(leftEye: e[0], rightEye: e[1], leftShoulder: s[0], rightShoulder: s[1],
+                                                 aspect: aspect) ? s : nil
             }
-            // Eyes ≈ 6 cm apart, shoulders ≈ 40 cm: compare people on the same scale.
-            guard let size = spread(.leftEye, .rightEye) ?? spread(.leftShoulder, .rightShoulder).map({ $0 * 0.16 })
-            else { continue }
-            if size > (best?.size ?? 0) { best = (size, points) }
-        }
-        return best?.points
+            .max { spacing($0) < spacing($1) } ?? []
+        // Nose: the one on this face, for telling where you're looking.
+        let eyeMidX = (e[0].x + e[1].x) / 2
+        let nose = poses
+            .compactMap { point($0, .nose) }
+            .filter { PoseMatching.noseFits($0, leftEye: e[0], rightEye: e[1], aspect: aspect) }
+            .min { abs($0.x - eyeMidX) < abs($1.x - eyeMidX) }
+        return PostureSample(leftEye: e[0], rightEye: e[1], leftShoulder: shoulders.first, rightShoulder: shoulders.last,
+                             aspect: aspect, horizontalFOV: assumedHorizontalFOV, nose: nose)
     }
 }
 
@@ -297,18 +302,19 @@ final class PostureCoach: ObservableObject {
     @Published var panelVisible = false
     private(set) var minDistance: Double?
 
-    /// Called whenever the camera is (still) on, so smart pause ignores our own camera use.
-    var willUseCamera: (() -> Void)?
     /// Asked before the big panel opens: false while a break, a warning, a call or a pause is on.
     var mayInterrupt: (() -> Bool)?
     /// "Later" was pressed on the panel.
     var onLater: (() -> Void)?
     /// When Pause last turned its own camera off (the camera light can lag behind for a moment).
     private var cameraOffAt = Date.distantPast
+    /// macOS can report the camera as running for a few seconds after we stop it.
+    static let cameraOffGrace: TimeInterval = 10
 
     /// True while Pause itself is using the camera, or just stopped using it.
+    /// Smart pause and the "another app has the camera" check use this, so our own camera is never a meeting.
     var cameraRecentlyOurs: Bool {
-        activity != .idle || Date().timeIntervalSince(cameraOffAt) < 5
+        activity != .idle || Date().timeIntervalSince(cameraOffAt) < Self.cameraOffGrace
     }
 
     private let camera = PostureCamera()
@@ -317,7 +323,6 @@ final class PostureCoach: ObservableObject {
     private var recovery: PostureRecovery?
     private var recent: [PostureMetrics] = []
     private var correctionID = 0
-    private var lastCameraNotice = Date.distantPast
     /// When you were last seen during a live correction.
     private var lastSeen = Date()
     /// Nobody in view this long during a correction: you've left, so close it.
@@ -393,7 +398,6 @@ final class PostureCoach: ObservableObject {
 
     private func measure(warmUp: TimeInterval, showPreview: Bool,
                          accept: @escaping @Sendable (PostureMetrics) -> Bool = { _ in true }) async -> PostureMetrics? {
-        willUseCamera?()
         result = nil
         liveSample = nil
         if showPreview { preview.show(coach: self) }
@@ -438,7 +442,6 @@ final class PostureCoach: ObservableObject {
         lastSeen = Date()
         liveSample = nil
         correction.show(coach: self)
-        noteCameraUse()
         do {
             try camera.startLive({ [weak self] metrics in
                 MainActor.assumeIsolated {
@@ -467,7 +470,6 @@ final class PostureCoach: ObservableObject {
     private func handleLive(_ metrics: PostureMetrics?, baseline: PostureMetrics,
                             sensitivity: PostureSensitivity, id: Int) {
         guard id == correctionID, activity == .correcting, !correctionDone else { return }
-        noteCameraUse()
         guard let metrics else {
             // Walked away? Don't keep the camera on for an empty chair.
             if Date().timeIntervalSince(lastSeen) > Self.goneAfter { stopCorrection() }
@@ -531,11 +533,5 @@ final class PostureCoach: ObservableObject {
         correction.dismiss(coach: self) { [weak self] in
             MainActor.assumeIsolated { self?.activity = .idle }
         }
-    }
-
-    private func noteCameraUse() {
-        guard Date().timeIntervalSince(lastCameraNotice) > 4 else { return }
-        lastCameraNotice = Date()
-        willUseCamera?()
     }
 }

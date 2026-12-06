@@ -199,12 +199,13 @@ final class SmartPauseMonitor {
     /// Checked on every poll, even with the video smart pause off: watching isn't being away.
     private(set) var videoPlaying = false
     private var lastPoll = Date.distantPast
-    /// Pause's own posture check uses the camera briefly; that isn't a meeting.
-    private var ignoreCameraUntil = Date.distantPast
     /// A short burst of mic use (dictation, voice apps) isn't a call.
     private var mic = MicSteadiness()
 
-    func poll(settings: PauseSettings, now: Date = Date()) -> SmartPauseReason? {
+    /// `cameraIsOurs`: Pause's own posture camera is on (or just went off). That isn't a meeting.
+    func poll(settings: PauseSettings, cameraIsOurs: Bool, now: Date = Date()) -> SmartPauseReason? {
+        // A "meeting" from a poll a moment ago may have been our own camera: check again right away.
+        if cameraIsOurs, reason == .meeting { lastPoll = .distantPast }
         // A little early is fine: with 5-second ticks a strict check would skip every other poll.
         guard now.timeIntervalSince(lastPoll) >= Self.pollInterval - 1 else { return reason }
         lastPoll = now
@@ -212,12 +213,8 @@ final class SmartPauseMonitor {
         let micOn = settings.pauseForMeetings && settings.meetingTrigger == .cameraOrMic && MeetingDetector.micInUse()
         let micCall = mic.update(micOn: micOn, now: now)
         reason = Self.currentReason(settings: settings, videoPlaying: videoPlaying, micCall: micCall,
-                                    ignoreCamera: now < ignoreCameraUntil)
+                                    ignoreCamera: cameraIsOurs)
         return reason
-    }
-
-    func ignoreCamera(for seconds: TimeInterval) {
-        ignoreCameraUntil = Date().addingTimeInterval(seconds)
     }
 
     /// Forces a fresh check on the next poll (e.g. after settings change).

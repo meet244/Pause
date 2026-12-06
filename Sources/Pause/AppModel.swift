@@ -100,7 +100,6 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
-        posture.willUseCamera = { [weak self] in self?.smart.ignoreCamera(for: 14) }
         // The big posture panel never opens over a break, the "almost time" pop-up, a call or a pause.
         posture.mayInterrupt = { [weak self] in
             guard let self else { return false }
@@ -156,7 +155,7 @@ final class AppModel: ObservableObject {
         let now = Date()
         let previousTick = lastTick
         lastTick = now
-        let reason = smart.poll(settings: settings, now: now)
+        let reason = smart.poll(settings: settings, cameraIsOurs: posture.cameraRecentlyOurs, now: now)
         let input = SchedulerInput(idleSeconds: idle.idleSeconds,
                                    screenLocked: idle.lockedOrAsleep,
                                    smartPause: reason,
