@@ -29,7 +29,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.appearance = NSAppearance(named: .darkAqua)
 
         model.$status.combineLatest(model.$settings)
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] status, settings in
                 self?.render(status, style: settings.menuBarStyle)
                 if case .onBreak = status, self?.popover.isShown == true { self?.popover.performClose(nil) }

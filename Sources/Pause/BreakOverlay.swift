@@ -64,13 +64,13 @@ final class BreakOverlayController {
                 }
             }
             .removeDuplicates()
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] kind in
                 if let kind { self?.show(kind) } else { self?.hide() }
             }
         // While a break is up, take focus back if another app grabs it, so Esc always reaches us.
         focusCancellable = model.$now
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.keepFocus() }
     }
 

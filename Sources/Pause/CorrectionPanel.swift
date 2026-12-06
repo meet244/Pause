@@ -64,7 +64,9 @@ final class CorrectionPanelController {
         withAnimation(.easeIn(duration: 0.4)) { coach.panelVisible = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             closing.forEach { $0.orderOut(nil) }
-            returnTo?.activate()
+            // A break screen (or other full-screen panel) took over meanwhile: leave the focus with it.
+            let otherPanelUp = NSApp.windows.contains { $0.isVisible && $0.level >= .screenSaver }
+            if let returnTo, !returnTo.isTerminated, !otherPanelUp { returnTo.activate() }
             completion()
         }
     }

@@ -431,8 +431,10 @@ private struct PostureCoachSection: View {
         Binding(
             get: { model.settings.checkScreenDistance ? model.settings.minScreenDistanceCm : 0 },
             set: { value in
-                model.settings.checkScreenDistance = value > 0
-                if value > 0 { model.settings.minScreenDistanceCm = value }
+                var s = model.settings
+                s.checkScreenDistance = value > 0
+                if value > 0 { s.minScreenDistanceCm = value }
+                model.settings = s
             })
     }
 
@@ -469,11 +471,13 @@ final class SettingsModel: ObservableObject {
         self.app = app
         settings = app.settings
         // Changes made elsewhere (menu, calibration) flow back in, after the app has stored them.
+        // Copy the app's current settings, not the (possibly older) delivered value: two quick
+        // changes would otherwise bounce back and forth between the window and the app forever.
         cancellable = app.$settings
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] new in
-                guard let self, self.settings != new else { return }
-                self.settings = new
+            .sink { [weak self] _ in
+                guard let self, self.settings != self.app.settings else { return }
+                self.settings = self.app.settings
             }
     }
 

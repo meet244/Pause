@@ -149,6 +149,9 @@ final class AppModel: ObservableObject {
 
     var isHardcore: Bool { settings.strictness == .hardcore }
 
+    /// The next break's length class, also while it's held by a call.
+    var nextBreakKind: BreakKind { scheduler.nextKind }
+
     // MARK: - Loop
 
     private func tick() {
@@ -243,7 +246,8 @@ final class AppModel: ObservableObject {
         case .away, .onBreak, .breakDone: clockNeeded = true
         default: clockNeeded = false
         }
-        if status != newStatus || clockNeeded { self.now = now }
+        let newDay = !Calendar.current.isDate(self.now, inSameDayAs: now)
+        if status != newStatus || clockNeeded || newDay { self.now = now }
         if status != newStatus { status = newStatus }
         if currentStretch != scheduler.currentStretch { currentStretch = scheduler.currentStretch }
         if snoozesLeftToday != scheduler.snoozesLeftToday { snoozesLeftToday = scheduler.snoozesLeftToday }
@@ -311,11 +315,13 @@ final class AppModel: ObservableObject {
             return
         }
         if let metrics = await posture.calibrate() {
-            settings.postureBaseline = metrics
+            var s = settings
+            s.postureBaseline = metrics
             // Calibrating also sets how close is too close, from where you're sitting now.
             if let minimum = PostureEvaluator.suggestedMinimumDistance(calibratedAt: metrics.distanceCm) {
-                settings.minScreenDistanceCm = minimum
+                s.minScreenDistanceCm = minimum
             }
+            settings = s
             postureClock.reset()
         }
     }

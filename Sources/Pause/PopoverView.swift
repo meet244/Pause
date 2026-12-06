@@ -186,7 +186,7 @@ struct NowView: View {
 
     private var nextKind: BreakKind {
         if case let .working(_, kind, _) = model.status { return kind }
-        return .short
+        return model.nextBreakKind
     }
 
     private var nextBreakLength: String {

@@ -77,7 +77,7 @@ final class WarningPanelController {
                 return false
             }
             .removeDuplicates()
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] show in show ? self?.show() : self?.hide() }
     }
 

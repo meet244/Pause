@@ -82,8 +82,10 @@ public struct BreakScheduler {
     public var settings: PauseSettings {
         didSet {
             // Only a shorter work interval cuts the countdown; other changes leave a snooze alone.
-            if settings.workInterval != oldValue.workInterval, remaining > settings.workInterval {
-                remaining = settings.workInterval
+            if settings.workInterval != oldValue.workInterval {
+                // Idle seconds counted under the old interval aren't handed back into the new one.
+                countedSinceGap = 0
+                if remaining > settings.workInterval { remaining = settings.workInterval }
             }
         }
     }
@@ -223,13 +225,15 @@ public struct BreakScheduler {
         let idleNow = input.screenLocked
             || (input.idleSeconds >= settings.idleThreshold && !input.videoPlaying && input.smartPause == nil)
         if awaySince == nil, idleNow {
-            let idleFor = input.screenLocked ? 0 : input.idleSeconds
+            // A display that slept after a few idle minutes: those minutes were time away too.
+            let idleFor = input.idleSeconds
             awaySince = now.addingTimeInterval(-idleFor)
             // Hand back the idle seconds already counted before the threshold (never work from before a pause).
             let refund = min(max(0, idleFor - dt), currentStretch, countedSinceGap)
             countedSinceGap = 0
             currentStretch -= refund
-            remaining = min(settings.workInterval, remaining + refund)
+            // Exactly what those seconds took off (a snooze may have put it past the work interval).
+            remaining += refund
             lastTickActiveSeconds = -refund
             events += hideWarning()
             events.append(.wentAway)
