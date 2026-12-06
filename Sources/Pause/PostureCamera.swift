@@ -57,6 +57,10 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let shrunkBodyRequest = VNDetectHumanBodyPoseRequest()
     /// Set while in live mode: gets the metrics of every analysed frame (nil = nobody found).
     private var liveHandler: ((PostureMetrics?) -> Void)?
+    /// The latest analysed live frame, held in memory only so the panel can show a still of it
+    /// (blurred) once the camera turns off. Dropped when live mode stops.
+    private var lastLiveFrame: CVPixelBuffer?
+    private static let stillContext = CIContext()
 
     private static var device: AVCaptureDevice? {
         AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified)
@@ -121,7 +125,21 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         frameQueue.async {
             guard self.liveHandler != nil else { return }
             self.liveHandler = nil
+            self.lastLiveFrame = nil
             self.stopSession()
+        }
+    }
+
+    /// The latest live frame as a small picture, handed to `done` on the main thread (nil if none).
+    func stillOfLastFrame(_ done: @escaping @Sendable (CGImage?) -> Void) {
+        frameQueue.async {
+            var still: CGImage?
+            if let pixels = self.lastLiveFrame {
+                // It's shown blurred, so half size is plenty.
+                let picture = CIImage(cvPixelBuffer: pixels).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
+                still = Self.stillContext.createCGImage(picture, from: picture.extent)
+            }
+            DispatchQueue.main.async { done(still) }
         }
     }
 
@@ -141,6 +159,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             DispatchQueue.main.async { onSample?(sample) }
             let metrics = sample.map(PostureMetrics.init(sample:))
             if let live = liveHandler {
+                lastLiveFrame = pixels
                 if elapsed >= Self.warmUp { DispatchQueue.main.async { live(metrics) } }
                 return
             }
@@ -334,6 +353,8 @@ final class PostureCoach: ObservableObject {
     @Published private(set) var liveDistance: Double?
     @Published private(set) var correctionDone = false
     @Published var panelVisible = false
+    /// A blurred still of the last frame, shown with the tick once posture is fixed (the camera is off by then).
+    @Published private(set) var successStill: CGImage?
     private(set) var minDistance: Double?
 
     /// Asked before the big panel opens: false while a break, a warning, a call or a pause is on.
@@ -471,6 +492,7 @@ final class PostureCoach: ObservableObject {
         liveVerdict = first
         liveDistance = distance
         correctionDone = false
+        successStill = nil
         recovery = PostureRecovery(started: Date())
         recent = []
         lastSeen = Date()
@@ -528,11 +550,24 @@ final class PostureCoach: ObservableObject {
             lastVerdict = verdict
             lastCheck = Date()
             lastDistance = smoothed.distanceCm
-            camera.stopLive()
-            cameraOffAt = Date()
-            session = nil
-            liveSample = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+            // Blur a still of you in over the live picture, then turn the camera off underneath it:
+            // no black frame in between.
+            camera.stillOfLastFrame { [weak self] still in
+                MainActor.assumeIsolated {
+                    guard let self, self.correctionID == id else { return }
+                    self.successStill = still
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (still == nil ? 0 : 0.5)) { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, self.correctionID == id else { return }
+                            self.camera.stopLive()
+                            self.cameraOffAt = Date()
+                            self.session = nil
+                            self.liveSample = nil
+                        }
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.correctionID == id else { return }
                     self.closeCorrection()
@@ -565,7 +600,10 @@ final class PostureCoach: ObservableObject {
         liveSample = nil
         recovery = nil
         correction.dismiss(coach: self) { [weak self] in
-            MainActor.assumeIsolated { self?.activity = .idle }
+            MainActor.assumeIsolated {
+                self?.successStill = nil
+                self?.activity = .idle
+            }
         }
     }
 }

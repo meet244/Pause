@@ -125,15 +125,28 @@ struct CorrectionView: View {
             ZStack {
                 Color.black
                 CameraPreview(session: coach.session)
+                if let still = coach.successStill {
+                    // A soft, blurred still of you: the camera is off, but the picture doesn't go black.
+                    Color.clear
+                        .overlay(
+                            Image(decorative: still, scale: 1)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .scaleEffect(x: -1, y: 1)   // mirrored, like the live view
+                                .blur(radius: 28, opaque: true)
+                        )
+                        .overlay(Color.black.opacity(0.15))
+                        .clipped()
+                        .transition(.opacity)
+                }
                 PoseOverlay(sample: coach.liveSample)
+                    .opacity(coach.correctionDone ? 0 : 1)
                 if coach.correctionDone {
-                    Color.black.opacity(0.35)
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 96, weight: .semibold))
-                        .foregroundStyle(Theme.mint)
-                        .transition(.scale.combined(with: .opacity))
+                    successMark
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
+            .animation(.easeInOut(duration: 0.5), value: coach.successStill != nil)
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(accent.opacity(0.9), lineWidth: 3))
@@ -159,7 +172,24 @@ struct CorrectionView: View {
         .opacity(coach.panelVisible ? 1 : 0)
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.25), value: title)
-        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: coach.correctionDone)
+        .animation(.spring(response: 0.5, dampingFraction: 0.68), value: coach.correctionDone)
+    }
+
+    /// The tick: a mint disc with a soft glow, springing in over the blurred still.
+    private var successMark: some View {
+        ZStack {
+            Circle()
+                .fill(Theme.mint.opacity(0.22))
+                .frame(width: 150, height: 150)
+            Circle()
+                .fill(Theme.mint)
+                .frame(width: 104, height: 104)
+                .shadow(color: Theme.mint.opacity(0.55), radius: 22)
+            Image(systemName: "checkmark")
+                .font(.system(size: 46, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.black.opacity(0.82))
+                .symbolEffect(.bounce, options: .speed(0.8), value: coach.correctionDone)
+        }
     }
 
     /// Live distance (when it's being checked) and a bar that fills as posture improves.
