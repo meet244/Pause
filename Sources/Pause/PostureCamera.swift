@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Combine
 import SwiftUI
 import Vision
@@ -53,6 +54,7 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// Vision requests, reused between frames.
     private let bodyRequest = VNDetectHumanBodyPoseRequest()
     private let faceRequest = VNDetectFaceLandmarksRequest()
+    private let shrunkBodyRequest = VNDetectHumanBodyPoseRequest()
     /// Set while in live mode: gets the metrics of every analysed frame (nil = nobody found).
     private var liveHandler: ((PostureMetrics?) -> Void)?
 
@@ -195,10 +197,10 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private func analyse(_ pixels: CVPixelBuffer) -> PostureSample? {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
         try? handler.perform([bodyRequest])
-        return Self.sample(body: bodyRequest, pixels: pixels, minimumFaceSize: minimumFaceSize) {
+        return Self.sample(body: bodyRequest, pixels: pixels, minimumFaceSize: minimumFaceSize, face: {
             try? handler.perform([self.faceRequest])
             return self.faceRequest
-        }
+        }, shrunkShoulders: { Self.shouldersInShrunkFrame(pixels, request: self.shrunkBodyRequest) })
     }
 
     /// One-off version for the pose probe.
@@ -206,10 +208,36 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
         let body = VNDetectHumanBodyPoseRequest()
         try? handler.perform([body])
-        return sample(body: body, pixels: pixels, minimumFaceSize: 0) {
+        return sample(body: body, pixels: pixels, minimumFaceSize: 0, face: {
             let face = VNDetectFaceLandmarksRequest()
             try? handler.perform([face])
             return face
+        }, shrunkShoulders: { shouldersInShrunkFrame(pixels, request: VNDetectHumanBodyPoseRequest()) })
+    }
+
+    /// Close to the camera the body detector often doesn't see you at all (your shoulders are at the
+    /// bottom edge). Shrunk to 45% inside a plain frame you look further away, and it finds you reliably.
+    static let shrinkScale: CGFloat = 0.45
+    /// Room left above the shrunk picture, as a share of the frame height.
+    private static let shrinkTopMargin: CGFloat = 0.05
+
+    /// Shoulder pairs (left-to-right in the picture) found in the shrunk frame, in full-frame coordinates.
+    private static func shouldersInShrunkFrame(_ pixels: CVPixelBuffer, request: VNDetectHumanBodyPoseRequest) -> [[Point2]] {
+        let picture = CIImage(cvPixelBuffer: pixels)
+        let extent = picture.extent
+        let s = shrinkScale, top = 1 - shrinkTopMargin - s
+        let placed = picture.transformed(by: CGAffineTransform(scaleX: s, y: s)
+            .concatenating(CGAffineTransform(translationX: extent.width * (1 - s) / 2, y: extent.height * top)))
+        let framed = placed.composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: extent))
+        try? VNImageRequestHandler(ciImage: framed, orientation: .up).perform([request])
+        return (request.results ?? []).compactMap { pose -> [Point2]? in
+            guard let points = try? pose.recognizedPoints(.all),
+                  let l = points[.leftShoulder], let r = points[.rightShoulder],
+                  l.confidence > 0.3, r.confidence > 0.3 else { return nil }
+            func back(_ p: VNRecognizedPoint) -> Point2 {
+                Point2(x: (Double(p.location.x) - (1 - s) / 2) / s, y: (Double(p.location.y) - top) / s)
+            }
+            return [back(l), back(r)].sorted { $0.x < $1.x }
         }
     }
 
@@ -219,7 +247,8 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// Close to the camera the body detector often misses you but still finds someone behind you;
     /// their shoulders must never be paired with your eyes.
     private static func sample(body: VNDetectHumanBodyPoseRequest, pixels: CVPixelBuffer, minimumFaceSize: Double,
-                               face findFace: () -> VNDetectFaceLandmarksRequest) -> PostureSample? {
+                               face findFace: () -> VNDetectFaceLandmarksRequest,
+                               shrunkShoulders: () -> [[Point2]]) -> PostureSample? {
         let aspect = Double(CVPixelBufferGetWidth(pixels)) / Double(max(1, CVPixelBufferGetHeight(pixels)))
         let poses = (body.results ?? []).compactMap { try? $0.recognizedPoints(.all) }
         func point(_ joints: Joints, _ joint: VNHumanBodyPoseObservation.JointName) -> Point2? {
@@ -252,14 +281,19 @@ final class PostureCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let e = eyes.sorted { $0.x < $1.x }
 
         // Shoulders: from whichever detected body fits this face (the widest, if more than one does).
-        let shoulders = poses
-            .compactMap { joints -> [Point2]? in
-                guard let a = point(joints, .leftShoulder), let b = point(joints, .rightShoulder) else { return nil }
-                let s = [a, b].sorted { $0.x < $1.x }
-                return PoseMatching.shouldersFit(leftEye: e[0], rightEye: e[1], leftShoulder: s[0], rightShoulder: s[1],
-                                                 aspect: aspect) ? s : nil
+        // None fit (sitting close, or only someone behind you was found): look again in a shrunk frame.
+        func fitting(_ pairs: [[Point2]]) -> [Point2] {
+            pairs.filter {
+                PoseMatching.shouldersFit(leftEye: e[0], rightEye: e[1], leftShoulder: $0[0], rightShoulder: $0[1],
+                                          aspect: aspect)
             }
             .max { spacing($0) < spacing($1) } ?? []
+        }
+        var shoulders = fitting(poses.compactMap { joints -> [Point2]? in
+            guard let a = point(joints, .leftShoulder), let b = point(joints, .rightShoulder) else { return nil }
+            return [a, b].sorted { $0.x < $1.x }
+        })
+        if shoulders.isEmpty { shoulders = fitting(shrunkShoulders()) }
         // Nose: the one on this face, for telling where you're looking.
         let eyeMidX = (e[0].x + e[1].x) / 2
         let nose = poses
